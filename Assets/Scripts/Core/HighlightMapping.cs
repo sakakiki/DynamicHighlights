@@ -34,10 +34,12 @@
 //   φ   … 見どころ方向（−90 < φ < 90）       → phi                  （単位：度）
 //   w   … 見どころ範囲（仮想視線方向上の幅）  → width                （単位：度）
 //   s   … 見どころ範囲内の線分の傾き          → s                    （単位なし）
-//   s₀  … s の最小値                          → s0
+//   s_ref … 元研究の傾き（基準の傾き）          → referenceSlope
+//   s_min … s の下限（強い制御の頭打ち）        → lowerLimit
 //   L   … ベジェ曲線で置き換える長さ          → bezierLength         （単位：度。r-v グラフ上の長さ）
 //   ω   … HMD の角速度                        → omega                （単位：度/秒）
-//   ω₀  … s が変化する |ω| の上限             → omega0               （単位：度/秒）
+//   ω_std … 標準角速度（ここで元研究と同じ制御）→ standardOmega      （単位：度/秒）
+//   k   … 角速度の影響度                       → influence           （単位なし）
 //
 // 【角度の向き】
 //   Unity では「上から見て時計回り（右を向く方向）」がヨー角のプラスです。
@@ -301,42 +303,62 @@ namespace DynamicHighlights.Core
         }
 
         // -----------------------------------------------------------------
-        // ■ スライド7：角速度 ω から傾き s を求める
+        // ■ 角速度 ω から傾き s を求める（動的制御）
         // -----------------------------------------------------------------
 
         /// <summary>
-        /// 角速度 ω から見どころ範囲内の傾き s を計算します（スライド7）。
+        /// 角速度 ω から見どころ範囲内の傾き s を計算します（動的制御）。
         /// <para>
-        ///   |ω| ≦ ω₀ のとき： s = −|ω|(1 − s₀)/ω₀ + 1  （ω=0 で s=1、ω=ω₀ で s=s₀ になる直線）
-        ///   |ω| ＞ ω₀ のとき： s = s₀                  （それ以上は変化しない）
+        ///   s(ω) = s_ref − k·(1 − s_ref)·(|ω| − ω_std) / ω_std 　を [s_min, 1] の範囲に収める
         /// </para>
-        /// <para>s = 1 は「制御なし」と同じ、s = s₀ は「元にした研究と同じ強さの制御」です。</para>
+        /// <para>
+        /// ・|ω| = ω_std（標準角速度）… k がいくつでも s = s_ref。元研究と同じ強さの制御。<br/>
+        /// ・|ω| ＜ ω_std（ゆっくり） … s ＞ s_ref。制御が弱くなる。<br/>
+        /// ・|ω| ＞ ω_std（速い）     … s ＜ s_ref。制御が強くなる（s_min で頭打ち）。<br/>
+        /// ・k = 0                    … どの ω でも s = s_ref。元研究（制御一定）と完全に一致。<br/>
+        /// ・k が大きいほど、角速度が変わったときの s の変化が大きい。
+        /// </para>
+        /// <para>
+        /// ω = 0 で制御オフ（s = 1）とは決め打ちしていません。k = 1 のときは ω = 0 でちょうど s = 1 になり、
+        /// k ＜ 1 なら止まっていても弱い制御が残り、k ＞ 1 なら ω_std より手前で s = 1 に達します。
+        /// </para>
+        /// <para>
+        /// 例（s_ref = 0.55、ω_std = 60、s_min = 0.40）：
+        ///   k = 0.5 … ω=0 → 0.775、ω=60 → 0.55、ω=120 → 0.40（頭打ち）
+        ///   k = 1   … ω=0 → 1.0  、ω=60 → 0.55、ω=90  → 0.40（頭打ち）
+        /// </para>
         /// </summary>
         /// <param name="omega">角速度 ω [度/秒]（符号はどちらでもよい。内部で絶対値を使う）</param>
-        /// <param name="omega0">ω₀ [度/秒]</param>
-        /// <param name="s0">s の最小値 s₀</param>
-        public static float SlopeFromOmega(float omega, float omega0, float s0)
+        /// <param name="standardOmega">標準角速度 ω_std [度/秒]</param>
+        /// <param name="referenceSlope">基準の傾き s_ref（元研究の s）</param>
+        /// <param name="influence">角速度の影響度 k（0 以上）</param>
+        /// <param name="lowerLimit">s の下限 s_min</param>
+        public static float SlopeFromOmega(float omega, float standardOmega, float referenceSlope,
+            float influence, float lowerLimit)
         {
+            // 標準角速度が正しくないとき（0 以下）は、基準の傾きをそのまま使う
+            if (standardOmega <= 0f) return referenceSlope;
+
             float absOmega = Mathf.Abs(omega);
-            if (omega0 <= 0f || absOmega >= omega0)
-            {
-                return s0;
-            }
-            return -absOmega * (1f - s0) / omega0 + 1f;
+            float s = referenceSlope - influence * (1f - referenceSlope) * (absOmega - standardOmega) / standardOmega;
+
+            // s は 1（制御なし）を超えず、下限 s_min より小さくならないようにする（頭打ち）
+            return Mathf.Clamp(s, lowerLimit, 1f);
         }
 
         /// <summary>
-        /// 「制御強度」c を計算します。c = (1 − s) / (1 − s₀)
+        /// 「制御強度」c を計算します。c = (1 − s) / (1 − s_ref)
         /// <para>
         ///   c = 0 … 制御なし（s = 1）
-        ///   c = 1 … 元にした研究と同じ強さ（s = s₀）
+        ///   c = 1 … 元にした研究と同じ強さ（s = s_ref）
+        ///   c ＞ 1 … 元にした研究より強い制御（速く回しているとき）
         /// スライドの「視線方向制御の影響の強さ」を一言で表すための用語として使えます。
         /// </para>
         /// </summary>
-        public static float ControlStrength(float s, float s0)
+        public static float ControlStrength(float s, float referenceSlope)
         {
-            if (s0 >= 1f) return 0f; // s₀ = 1 のときは制御そのものが無い
-            return Mathf.Clamp01((1f - s) / (1f - s0));
+            if (referenceSlope >= 1f) return 0f; // s_ref = 1 のときは制御そのものが無い
+            return Mathf.Max(0f, (1f - s) / (1f - referenceSlope));
         }
 
         // -----------------------------------------------------------------
@@ -361,6 +383,7 @@ namespace DynamicHighlights.Core
 
         /// <summary>
         /// パラメータの組み合わせが正しいかを調べます。
+        /// 傾き s0 には、実際に使う中で一番小さい傾き（動的制御の下限 s_min）を渡してください。
         /// </summary>
         /// <param name="bezierLength">ベジェ曲線で置き換える長さ L</param>
         /// <param name="message">問題がある場合、その理由（日本語）。問題なければ空文字。</param>
@@ -380,13 +403,13 @@ namespace DynamicHighlights.Core
             }
             if (s0 <= 0f || s0 > 1f)
             {
-                message = $"s₀={s0} は 0 より大きく 1 以下にしてください。";
+                message = $"傾きの下限 s={s0} は 0 より大きく 1 以下にしてください。";
                 return false;
             }
             float minS = MinimumValidSlope(phi, width);
             if (s0 <= minS)
             {
-                message = $"s₀={s0} が小さすぎます。φ={phi}, w={width} のとき s₀ は {minS:F3} より大きくする必要があります（r₁ が 0° を越えてしまうため）。";
+                message = $"傾きの下限 s={s0} が小さすぎます。φ={phi}, w={width} のとき s は {minS:F3} より大きくする必要があります（r₁ が 0° を越えてしまうため）。";
                 return false;
             }
             if (bezierLength < 0f)
@@ -396,7 +419,7 @@ namespace DynamicHighlights.Core
             }
 
             // L は、丸める角につながる線分の長さの半分より短い必要がある（長いと内部で短くされる）。
-            // 線分が一番短くなるのは、(0,0)–P₁ と P₂–(90,90) は s = s₀ のとき、P₁–P₂ は s = 1 のとき。
+            // 線分が一番短くなるのは、(0,0)–P₁ と P₂–(90,90) は s が一番小さいとき、P₁–P₂ は s = 1 のとき。
             MappingEndpoints e = ComputeEndpoints(absPhi, width, s0);
             float shortest = Mathf.Min(
                 new Vector2(e.R1, e.V1).magnitude,                              // (0,0)–P₁
@@ -404,7 +427,7 @@ namespace DynamicHighlights.Core
                 width * Mathf.Sqrt(2f));                                        // P₁–P₂（s = 1 のとき）
             if (bezierLength > shortest / 2f)
             {
-                message = $"L={bezierLength} が大きすぎます。この φ, w, s₀ では {shortest / 2f:F1} 以下にしてください（曲線が線分からはみ出すため）。";
+                message = $"L={bezierLength} が大きすぎます。この φ, w, 傾きの下限では {shortest / 2f:F1} 以下にしてください（曲線が線分からはみ出すため）。";
                 return false;
             }
 

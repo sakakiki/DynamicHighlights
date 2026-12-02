@@ -121,7 +121,7 @@ namespace DynamicHighlights.EditorTools
         {
             string device = _headPose != null && _headPose.IsHmdActive ? "HMD" : "マウス模擬";
             string state = _flow != null ? _flow.CurrentState.ToString() : "-";
-            EditorGUILayout.LabelField($"入力：{device}　　実験の状態：{state}　　φ={_controller.CurrentPhi}°  w={config.W}°  s₀={config.S0}  ω₀={config.Omega0}°/s");
+            EditorGUILayout.LabelField($"入力：{device}　　実験の状態：{state}　　φ={_controller.CurrentPhi}°  w={config.W}°  s_ref={config.SRef}  s_min={config.SMin}  ω_std={config.OmegaStd}°/s  k={_controller.CurrentInfluence:0.##}");
 
             if (!config.IsValid(out string message))
             {
@@ -147,10 +147,45 @@ namespace DynamicHighlights.EditorTools
             {
                 EditorGUILayout.BeginHorizontal();
                 ConditionButton("通常（制御なし）", ViewingCondition.NoControl);
-                ConditionButton("制御一定（元研究）", ViewingCondition.FixedControl);
+                ConditionButton("先行研究（制御一定）", ViewingCondition.FixedControl);
                 ConditionButton("動的制御（本研究）", ViewingCondition.DynamicControl);
                 EditorGUILayout.EndHorizontal();
+                DrawInfluenceButtons(config);
             }
+        }
+
+        /// <summary>
+        /// 動的制御の「角速度の影響度 k」を選ぶボタンを描きます。
+        /// 本番で使う一覧と、評価モードの候補の一覧から選べます（k = 0 は先行研究と同じ）。
+        /// </summary>
+        private void DrawInfluenceButtons(ExperimentConfig config)
+        {
+            var values = new SortedSet<float> { 0f };
+            foreach (float k in config.experimentInfluences) values.Add(k);
+            foreach (float k in config.candidateInfluences) values.Add(k);
+
+            EditorGUILayout.LabelField("動的制御の影響度 k（0 = 先行研究と同じ）", EditorStyles.miniLabel);
+            EditorGUILayout.BeginHorizontal();
+            int count = 0;
+            foreach (float k in values)
+            {
+                if (count > 0 && count % 6 == 0)
+                {
+                    EditorGUILayout.EndHorizontal();
+                    EditorGUILayout.BeginHorizontal();
+                }
+                count++;
+
+                bool selected = Mathf.Approximately(_controller.CurrentInfluence, k);
+                Color previous = GUI.backgroundColor;
+                if (selected) GUI.backgroundColor = new Color(0.4f, 0.8f, 1f);
+                if (GUILayout.Button(k.ToString("0.##")))
+                {
+                    _controller.InfluenceOverride = k;
+                }
+                GUI.backgroundColor = previous;
+            }
+            EditorGUILayout.EndHorizontal();
         }
 
         /// <summary>
@@ -390,7 +425,7 @@ namespace DynamicHighlights.EditorTools
             const float angleRange = 100f; // 縦軸 -100°〜100°
 
             // ---- 角度のグラフの目盛り ----
-            MappingEndpoints e = HighlightMapping.ComputeEndpoints(_controller.CurrentPhi, config.W, config.S0);
+            MappingEndpoints e = HighlightMapping.ComputeEndpoints(_controller.CurrentPhi, config.W, config.SRef);
             EditorGUI.DrawRect(Rect.MinMaxRect(angleRect.x, AngleToY(angleRect, e.V2, angleRange), angleRect.xMax,
                 AngleToY(angleRect, e.V1, angleRange)), BandColor);
             foreach (float angle in new[] { -90f, -45f, 0f, 45f, 90f })
@@ -402,7 +437,7 @@ namespace DynamicHighlights.EditorTools
             }
 
             // ---- s のグラフの目盛り（0〜1）----
-            foreach (float value in new[] { 0f, config.S0, 1f })
+            foreach (float value in new[] { 0f, config.SMin, config.SRef, 1f })
             {
                 float y = Mathf.Lerp(slopeRect.yMax, slopeRect.y, value);
                 Handles.color = new Color(1f, 1f, 1f, 0.15f);
@@ -435,7 +470,7 @@ namespace DynamicHighlights.EditorTools
 
             GUI.Label(new Rect(angleRect.x, rect.y + 2f, angleRect.width, 16f),
                 $"時間変化（ゲーム内時間で直近 {historySeconds:F0} 秒、右端がいま）　灰：r　水色：v　帯：見どころ範囲", legend);
-            GUI.Label(new Rect(slopeRect.x, slopeRect.y - 18f, slopeRect.width, 16f), "黄：傾き s（1 = 制御なし、s₀ = 最も強い制御）", legend);
+            GUI.Label(new Rect(slopeRect.x, slopeRect.y - 18f, slopeRect.width, 16f), "黄：傾き s（1 = 制御なし、s_ref = 先行研究、s_min = 最も強い制御）", legend);
         }
 
         // =================================================================

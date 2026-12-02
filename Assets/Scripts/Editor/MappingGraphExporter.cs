@@ -12,8 +12,9 @@
 //
 // 【出力される列】
 //   omega_deg_per_s … 角速度 ω [度/秒]
-//   s               … その ω のときの傾き s（スライド7の式）
-//   c               … 制御強度 c = (1 − s)/(1 − s₀)
+//   influence_k     … 角速度の影響度 k（本番で使う一覧と、k = 0（先行研究と同じ）を出力）
+//   s               … その ω と k のときの傾き s
+//   c               … 制御強度 c = (1 − s)/(1 − s_ref)
 //   r_deg           … 実視線方向 r [度]
 //   v_deg           … 仮想視線方向 v [度]（v = F(r; s(ω))）
 // =====================================================================
@@ -56,28 +57,34 @@ namespace DynamicHighlights.EditorTools
             string folder = Path.Combine(projectFolder, "ExperimentData");
             Directory.CreateDirectory(folder);
             string fileName = string.Format(CultureInfo.InvariantCulture,
-                "mapping_grid_phi{0}_w{1}_s0{2}_L{3}_omega0{4}.csv", config.Phi, config.W, config.S0, config.L, config.Omega0);
+                "mapping_grid_phi{0}_w{1}_sref{2}_L{3}_omegastd{4}.csv", config.Phi, config.W, config.SRef, config.L, config.OmegaStd);
             string path = Path.Combine(folder, fileName);
 
             // ③ 表を作る
-            //    ω：0 から ω₀ の 1.5 倍まで、ω₀ の 1/18 刻み（ω₀=90 なら 5°/s 刻み）
+            //    k：0（先行研究と同じ）と、本番で使う影響度の一覧
+            //    ω：0 から ω_std の 2 倍まで、ω_std の 1/12 刻み（ω_std=60 なら 5°/s 刻み）
             //    r：見どころ側の 0〜90°（φ が負なら −90〜0°）を 1° 刻み（反対側は制御なしで v = r なので出さない）
             var builder = new StringBuilder();
-            builder.AppendLine("omega_deg_per_s,s,c,r_deg,v_deg");
+            builder.AppendLine("influence_k,omega_deg_per_s,s,c,r_deg,v_deg");
 
-            float omegaStep = config.Omega0 / 18f;
+            var influences = new System.Collections.Generic.List<float> { 0f };
+            influences.AddRange(config.experimentInfluences);
+            float omegaStep = config.OmegaStd / 12f;
             int rStart = config.Phi >= 0f ? 0 : -90;
             int rEnd = config.Phi >= 0f ? 90 : 0;
-            for (int i = 0; i <= 27; i++)
+            foreach (float k in influences)
             {
-                float omega = i * omegaStep;
-                float s = HighlightMapping.SlopeFromOmega(omega, config.Omega0, config.S0);
-                float c = HighlightMapping.ControlStrength(s, config.S0);
-                for (int r = rStart; r <= rEnd; r++)
+                for (int i = 0; i <= 24; i++)
                 {
-                    float v = HighlightMapping.MapAbsolute(r, config.Phi, config.W, s, config.L);
-                    builder.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                        "{0:F2},{1:F4},{2:F4},{3},{4:F4}", omega, s, c, r, v));
+                    float omega = i * omegaStep;
+                    float s = HighlightMapping.SlopeFromOmega(omega, config.OmegaStd, config.SRef, k, config.SMin);
+                    float c = HighlightMapping.ControlStrength(s, config.SRef);
+                    for (int r = rStart; r <= rEnd; r++)
+                    {
+                        float v = HighlightMapping.MapAbsolute(r, config.Phi, config.W, s, config.L);
+                        builder.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                            "{0},{1:F2},{2:F4},{3:F4},{4},{5:F4}", k, omega, s, c, r, v));
+                    }
                 }
             }
 

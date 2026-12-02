@@ -15,8 +15,24 @@ MonoBehaviour:
   highlightDirection: 45
   highlightWidth: 20
   bezierLength: 5
-  minSlope: 0.55
-  omegaThreshold: 90
+  referenceSlope: 0.55
+  standardOmega: 60
+  slopeLowerLimit: 0.4
+  experimentInfluences:
+  - 0.5
+  - 1
+  - 1.5
+  candidateInfluences:
+  - 0.25
+  - 0.5
+  - 0.75
+  - 1
+  - 1.25
+  - 1.5
+  - 1.75
+  - 2
+  - 2.25
+  candidateRounds: 2
   velocityFrameCount: 5
   beforePatternHighlightAngle: 60
   beforePatternObjectAngle: 30

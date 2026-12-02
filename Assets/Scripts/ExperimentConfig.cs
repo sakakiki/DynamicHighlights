@@ -2,14 +2,14 @@
 // ExperimentConfig.cs
 // ---------------------------------------------------------------------
 // 【このファイルの役割】
-//   実験のパラメータ（φ, w, s₀, ω₀, N など）をまとめて保存しておく「設定ファイル」です。
+//   実験のパラメータ（φ, w, s_ref, ω_std, 影響度 k, N など）をまとめて保存しておく「設定ファイル」です。
 //
 // 【ScriptableObject（スクリプタブルオブジェクト）とは】
 //   Unity で「データだけを入れておくファイル（アセット）」を作るための仕組みです。
 //   普通のスクリプト（MonoBehaviour）はシーン内の GameObject に付けて使いますが、
 //   ScriptableObject は Project ウィンドウに .asset ファイルとして保存されます。
 //   → 「パラメータを変えるときはこのファイルだけ触ればよい」状態にできます。
-//   → 設定違いのファイル（例：s₀=0.5 版と s₀=0.7 版）を複数作って切り替えることもできます。
+//   → 設定違いのファイル（例：影響度の候補を変えた版）を複数作って切り替えることもできます。
 //
 //   作り方：Project ウィンドウで右クリック → Create → DynamicHighlights → 実験設定
 //   （メニュー「DynamicHighlights → 実験シーンを作成」を実行すると自動で1つ作られます）
@@ -21,6 +21,7 @@
 
 using DynamicHighlights.Core;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace DynamicHighlights
 {
@@ -33,7 +34,7 @@ namespace DynamicHighlights
         /// <summary>通常のVR視聴（視線方向制御なし。v = r）</summary>
         NoControl = 0,
 
-        /// <summary>制御の強さが一定（元にした研究のシステム。s = s₀ で固定）</summary>
+        /// <summary>制御の強さが一定（元にした研究のシステム。s = s_ref で固定）</summary>
         FixedControl = 1,
 
         /// <summary>制御の強さが角速度で変わる（本研究で新しく作るシステム）</summary>
@@ -66,15 +67,34 @@ namespace DynamicHighlights
         public float bezierLength = HighlightMapping.DefaultBezierLength;
 
         // -----------------------------------------------------------------
-        [Header("■ 動的制御のパラメータ（スライド6・7）")]
+        [Header("■ 動的制御のパラメータ（進捗報告2のモデル）")]
 
-        [Tooltip("s₀：傾き s の最小値。制御一定（元研究）の条件ではこの値で固定されます。\n元研究の最適値（w = 20 で見どころの見やすさを重視したとき）の 0.55。予備評価で実用的とされた範囲は 0.4〜0.85。")]
+        [Tooltip("s_ref：基準の傾き。先行研究（制御一定）の条件ではこの値で固定され、動的制御では ω = ω_std のときにこの値になります。\n元研究の最適値（w = 20 で見どころの見やすさを重視したとき）の 0.55。")]
         [Range(0.05f, 1f)]
-        public float minSlope = 0.55f;
+        [FormerlySerializedAs("minSlope")] // 以前の項目名（minSlope）で保存された値を引き継ぐ
+        public float referenceSlope = 0.55f;
 
-        [Tooltip("ω₀ [度/秒]：|ω| がこの値以上になると s = s₀（最も強い制御）になります。")]
+        [Tooltip("ω_std：標準角速度 [度/秒]。ふつうに見回すときの速さ。この速さのとき、動的制御は元研究と同じ強さになります。\n「標準角速度測定モード」で測った値に合わせてください（初期値の 60 は仮の値）。")]
         [Min(1f)]
-        public float omegaThreshold = 90f;
+        public float standardOmega = 60f;
+
+        [Tooltip("s_min：傾きの下限（強い制御の頭打ち）。元研究の予備評価で実用的とされた範囲の下限が 0.4 です。")]
+        [Range(0.05f, 1f)]
+        public float slopeLowerLimit = 0.4f;
+
+        [Tooltip("本番の実験で使う「角速度の影響度 k」の一覧。動的制御の条件はこの数だけでき、先行研究の条件と合わせて n+1 条件になります。\nk = 0 は先行研究と完全に一致するので入れないでください。評価モードで絞り込んだ3つを入れる想定（初期値は仮）。")]
+        public float[] experimentInfluences = { 0.5f, 1.0f, 1.5f };
+
+        [Header("■ 影響度候補値評価モード")]
+
+        [Tooltip("評価モードで試す「角速度の影響度 k」の候補の一覧。")]
+        public float[] candidateInfluences = { 0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.25f };
+
+        [Tooltip("候補を何周評価するか。1周の中では同じ候補は2回出ません。")]
+        [Range(1, 5)]
+        public int candidateRounds = 2;
+
+        [Header("■ 角速度の計算")]
 
         [Tooltip("N：角速度の計算に使うフレーム数。直近 N フレームの角速度を単純平均します（元研究と同じく 5）。")]
         [Range(1, 30)]
@@ -130,22 +150,50 @@ namespace DynamicHighlights
         /// <summary>w：見どころ範囲 [度]</summary>
         public float W => highlightWidth;
 
-        /// <summary>s₀：傾きの最小値</summary>
-        public float S0 => minSlope;
+        /// <summary>s_ref：基準の傾き（先行研究の s）</summary>
+        public float SRef => referenceSlope;
+
+        /// <summary>s_min：傾きの下限</summary>
+        public float SMin => slopeLowerLimit;
 
         /// <summary>L：ベジェ曲線で置き換える長さ [度]</summary>
         public float L => bezierLength;
 
-        /// <summary>ω₀：s が変化する |ω| の上限 [度/秒]</summary>
-        public float Omega0 => omegaThreshold;
+        /// <summary>ω_std：標準角速度 [度/秒]</summary>
+        public float OmegaStd => standardOmega;
+
+        /// <summary>
+        /// 影響度を指定していないとき（カメラ挙動チェックなど）に使う k。本番で使う k の真ん中の値です。
+        /// </summary>
+        public float DefaultInfluence => experimentInfluences != null && experimentInfluences.Length > 0
+            ? experimentInfluences[experimentInfluences.Length / 2]
+            : 1f;
 
         /// <summary>
         /// パラメータが正しいかを調べます。問題があれば message に理由が入ります。
         /// </summary>
         public bool IsValid(out string message)
         {
+            // ⓪ 傾きと角速度の設定
+            if (slopeLowerLimit > referenceSlope)
+            {
+                message = $"傾きの下限 s_min={slopeLowerLimit} は、基準の傾き s_ref={referenceSlope} 以下にしてください。";
+                return false;
+            }
+            if (standardOmega <= 0f)
+            {
+                message = "標準角速度 ω_std は 0 より大きくしてください。";
+                return false;
+            }
+            if (!AreValidInfluences(experimentInfluences, "本番で使う影響度", out message) ||
+                !AreValidInfluences(candidateInfluences, "候補の影響度", out message))
+            {
+                return false;
+            }
+
             // ① 基本の φ（見どころの鑑賞パターン・カメラ挙動チェック用）
-            if (!HighlightMapping.Validate(highlightDirection, highlightWidth, minSlope, bezierLength, out message))
+            //    実際に使う傾きで一番小さいのは下限 s_min なので、s_min で制御関数が作れるかを調べる
+            if (!HighlightMapping.Validate(highlightDirection, highlightWidth, slopeLowerLimit, bezierLength, out message))
             {
                 return false;
             }
@@ -154,7 +202,7 @@ namespace DynamicHighlights
             //    （φ の値によって s の下限や L の上限が変わるため、パターンごとに調べる）
             foreach (float angle in new[] { beforePatternHighlightAngle, beyondPatternHighlightAngle })
             {
-                if (!HighlightMapping.Validate(angle, highlightWidth, minSlope, bezierLength, out string detail))
+                if (!HighlightMapping.Validate(angle, highlightWidth, slopeLowerLimit, bezierLength, out string detail))
                 {
                     message = $"パターンの見どころの角度 {angle}° では制御関数が作れません：{detail}";
                     return false;
@@ -180,6 +228,36 @@ namespace DynamicHighlights
                 return false;
             }
 
+            message = string.Empty;
+            return true;
+        }
+
+        /// <summary>
+        /// 影響度の一覧が正しいか（空でなく、すべて 0 以上で、重複がないか）を調べます。
+        /// </summary>
+        private static bool AreValidInfluences(float[] values, string name, out string message)
+        {
+            if (values == null || values.Length == 0)
+            {
+                message = $"{name}の一覧が空です。1つ以上入れてください。";
+                return false;
+            }
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (values[i] < 0f)
+                {
+                    message = $"{name}に負の値（{values[i]}）があります。0 以上にしてください。";
+                    return false;
+                }
+                for (int j = i + 1; j < values.Length; j++)
+                {
+                    if (Mathf.Approximately(values[i], values[j]))
+                    {
+                        message = $"{name}に同じ値（{values[i]}）が2回あります。";
+                        return false;
+                    }
+                }
+            }
             message = string.Empty;
             return true;
         }

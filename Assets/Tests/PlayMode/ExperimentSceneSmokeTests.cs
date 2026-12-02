@@ -74,7 +74,9 @@ namespace DynamicHighlights.Tests
             ExperimentConfig config = Object.Instantiate(_controller.config);
             config.highlightDirection = 45f;
             config.highlightWidth = 20f;
-            config.minSlope = 0.55f;
+            config.referenceSlope = 0.55f;
+            config.standardOmega = 60f;
+            config.slopeLowerLimit = 0.4f;
             config.bezierLength = 5f;
             _controller.config = config;
 
@@ -91,11 +93,19 @@ namespace DynamicHighlights.Tests
             Assert.AreEqual(32.42f, _controller.VirtualYaw, 0.1f);
             Assert.AreEqual(32.42f, CameraYaw(), 0.1f, "カメラの向き");
 
-            // ③ 動的制御：止まっていれば ω = 0 → s = 1 → v = r = 25°
+            // ③ 動的制御（k = 1）：止まっていれば ω = 0 → s = 1 → v = r = 25°
+            _controller.InfluenceOverride = 1f;
             _controller.SetCondition(ViewingCondition.DynamicControl);
             yield return Wait(10);
             Assert.AreEqual(1f, _controller.Slope, 0.01f);
             Assert.AreEqual(25f, _controller.VirtualYaw, 0.1f);
+
+            // ③' 動的制御（k = 0）：先行研究（制御一定）とまったく同じ → v ≒ 32.42°
+            _controller.InfluenceOverride = 0f;
+            yield return Wait(3);
+            Assert.AreEqual(0.55f, _controller.Slope, 0.001f);
+            Assert.AreEqual(32.42f, _controller.VirtualYaw, 0.1f);
+            _controller.InfluenceOverride = null;
 
             // ④ 見どころと反対側（左 30°）は、制御一定でも制御されない（見どころは右の1か所だけ）
             _controller.SetCondition(ViewingCondition.FixedControl);
@@ -169,7 +179,7 @@ namespace DynamicHighlights.Tests
             Assert.IsTrue(driver.IsPlaying);
             Assert.AreEqual(phi - 20f, _controller.RealYaw, 0.5f, "頭の向き r がパターンの角度になっている");
             float expected = Core.HighlightMapping.MapAbsolute(phi - 20f, phi, _controller.config.W,
-                _controller.config.S0, _controller.config.L);
+                _controller.config.SRef, _controller.config.L);
             Assert.AreEqual(expected, _controller.VirtualYaw, 0.5f, "制御一定なので v は制御関数どおり");
 
             var history = new System.Collections.Generic.List<CameraCheckDriver.Sample>();
@@ -188,6 +198,7 @@ namespace DynamicHighlights.Tests
 
             // 「速く往復」（150°/秒）を 0.25 倍のスローで再生する
             CameraCheckDriver.MotionPattern pattern = CameraCheckDriver.CreatePatterns(config.Phi)[1];
+            _controller.InfluenceOverride = 1f;
             _controller.SetCondition(ViewingCondition.DynamicControl);
             Assert.IsTrue(driver.Play(pattern));
             Assert.IsTrue(driver.SetPlaybackSpeed(0.25f));
@@ -199,11 +210,12 @@ namespace DynamicHighlights.Tests
 
             Assert.Greater(realElapsed, 0.9f, "現実の時間では約 4 倍（1.2 秒）かかる＝映像はスロー");
             Assert.AreEqual(150f, _controller.Omega, 10f, "ω は本来の速さ（150°/秒）で計算される");
-            Assert.AreEqual(config.S0, _controller.Slope, 0.02f, "ω > ω₀ なので s = s₀");
+            Assert.AreEqual(config.SMin, _controller.Slope, 0.02f, "ω が ω_std よりずっと速いので s は下限 s_min");
 
             driver.ResetTime();
             Assert.AreEqual(1f, Time.timeScale, 1e-4f, "元に戻すと等速");
             driver.Stop();
+            _controller.InfluenceOverride = null;
         }
 
         [UnityTest]

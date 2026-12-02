@@ -171,7 +171,7 @@ namespace DynamicHighlights
                     writer.WriteLine(
                         "participant,trial,set,trial_in_set,is_practice,pattern,condition,side," +
                         "highlight_yaw_deg,object_yaw_deg,target_id,is_intended,label,first_reach_s,dwell_s," +
-                        "trial_duration_s,w_deg,s0,omega0_deg_per_s,N,bezier_L_deg,frames_file");
+                        "trial_duration_s,w_deg,s_ref,omega_std_deg_per_s,s_min,N,bezier_L_deg,frames_file");
                 }
 
                 // 鑑賞対象（青い箱）を置かない「見どころの鑑賞」パターンでは、object_yaw_deg は空欄にする
@@ -182,7 +182,7 @@ namespace DynamicHighlights
                     bool isIntended = target.targetId == trial.IntendedTargetId; // この試行で見てもらう対象か
                     writer.WriteLine(string.Format(Invariant,
                         "{0},{1},{2},{3},{4},{5},{6},{7},{8:F1},{9},{10},{11},{12},{13:F3},{14:F3},{15:F3}," +
-                        "{16},{17},{18},{19},{20},{21}",
+                        "{16},{17},{18},{19},{20},{21},{22}",
                         _participantId,
                         trial.Number,
                         trial.SetNumber,
@@ -200,8 +200,9 @@ namespace DynamicHighlights
                         target.DwellTime,
                         trialDuration,
                         config.W,
-                        config.S0,
-                        config.Omega0,
+                        config.SRef,
+                        config.OmegaStd,
+                        config.SMin,
                         config.velocityFrameCount,
                         config.L,
                         framesFileName));

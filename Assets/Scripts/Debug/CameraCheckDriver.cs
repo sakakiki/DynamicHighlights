@@ -125,7 +125,7 @@ namespace DynamicHighlights
                 new MotionPattern
                 {
                     Name = "ゆっくり往復",
-                    Description = "30°/秒 で 0°→90°→0° を往復します。動的制御では s がほぼ 1 のまま（制御が弱い）になることを確認します。",
+                    Description = "30°/秒 で 0°→90°→0° を往復します。標準角速度 ω_std より遅いので、動的制御では元研究より弱い制御（s が s_ref より大きい）になることを確認します。",
                     Steps = new[]
                     {
                         new MotionStep(90f, 30f, 0.5f, "右へゆっくり回す（30°/秒）"),
@@ -135,7 +135,7 @@ namespace DynamicHighlights
                 new MotionPattern
                 {
                     Name = "速く往復",
-                    Description = "150°/秒 で 0°→90°→0° を往復します。動的制御でも s = s₀ になり、制御一定と同じ動きになることを確認します。",
+                    Description = "150°/秒 で 0°→90°→0° を往復します。標準角速度 ω_std より速いので、動的制御では元研究より強い制御（s が s_ref より小さい。下限 s_min で頭打ち）になることを確認します。影響度 k = 0 なら制御一定と同じです。",
                     Steps = new[]
                     {
                         new MotionStep(90f, 150f, 1f, "右へ速く回す（150°/秒）"),
@@ -157,7 +157,7 @@ namespace DynamicHighlights
                 {
                     Name = "速く通り過ぎてゆっくり戻る",
                     Description = "見どころを速く通り過ぎ（80°まで）、ゆっくり正面に戻ります。" +
-                                  "動的制御では、速いときは見どころで減速し、ゆっくり戻るときはほぼ通常のVRと同じ動きになることを確認します。",
+                                  "動的制御では、速いときは強く減速し、ゆっくり戻るときは制御が弱まることを確認します。",
                     Steps = new[]
                     {
                         new MotionStep(80f, 150f, 1f, "80° まで速く回す"),
@@ -168,7 +168,7 @@ namespace DynamicHighlights
                 {
                     Name = "見どころ付近を見回す",
                     Description = "見どころまで速く回した後、その周り（±15°）をゆっくり見回します。" +
-                                  "動的制御では、ゆっくり見回すときに制御が弱まる（見どころ以外も見やすい）ことを確認します。",
+                                  "動的制御では、ゆっくり見回すときに元研究より制御が弱まる（見どころ以外も見やすい）ことを確認します。",
                     Steps = new[]
                     {
                         new MotionStep(phi, 150f, 1f, $"見どころ（{phi:F0}°）まで速く回す"),
@@ -503,7 +503,7 @@ namespace DynamicHighlights
             // 見どころ範囲の端（v₁, v₂）を黄色の線で描く
             if (config != null)
             {
-                MappingEndpoints e = HighlightMapping.ComputeEndpoints(controller != null ? controller.CurrentPhi : config.Phi, config.W, config.S0);
+                MappingEndpoints e = HighlightMapping.ComputeEndpoints(controller != null ? controller.CurrentPhi : config.Phi, config.W, config.SRef);
                 Gizmos.color = Color.yellow;
                 Gizmos.DrawRay(origin, DirectionFromYaw(e.V1) * 6f);
                 Gizmos.DrawRay(origin, DirectionFromYaw(e.V2) * 6f);

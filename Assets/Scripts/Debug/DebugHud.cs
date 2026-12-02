@@ -83,6 +83,10 @@ namespace DynamicHighlights
             GUILayout.Label($"r = {controller.RealYaw,7:F1}°   v = {controller.VirtualYaw,7:F1}°", style);
             GUILayout.Label($"v − r = {controller.Offset,6:F1}°   ω = {controller.Omega,7:F1}°/s", style);
             GUILayout.Label($"s = {controller.Slope:F3}   c = {controller.ControlStrength:F2}", style);
+            if (controller.condition == ViewingCondition.DynamicControl)
+            {
+                GUILayout.Label($"影響度 k = {controller.CurrentInfluence:0.##}   ω_std = {config.OmegaStd:F0}°/s", style);
+            }
 
             if (!config.IsValid(out string message))
             {

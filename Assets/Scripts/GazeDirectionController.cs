@@ -7,7 +7,7 @@
 //     ① HMD の向きを読む                     （HeadPoseSource）
 //     ② 実視線方向 r を求める                 （開始時の正面を 0° とした角度）
 //     ③ 角速度 ω を求める                     （AngularVelocityEstimator：直近 N フレームの単純平均。元研究と同じ）
-//     ④ 傾き s を決める                       （条件によって 1 / s₀ / s(ω)）
+//     ④ 傾き s を決める                       （条件によって 1 / s_ref / s(ω)）
 //     ⑤ 仮想視線方向 v を求める               （HighlightMapping：スライド5の折れ線）
 //     ⑥ カメラを「v の方向」に向ける
 //
@@ -34,7 +34,7 @@
 //   これにより、ExperimentFlow（ログ記録）より先に、このフレームの r, v, ω, s が計算されます。
 //
 // 【他のファイルとの関係】
-//   ・ExperimentConfig     … パラメータ（φ, w, s₀, ω₀, N）を読む
+//   ・ExperimentConfig     … パラメータ（φ, w, s_ref, ω_std, k, N）を読む
 //   ・HeadPoseSource       … HMD の向きを読む
 //   ・HighlightMapping     … 数式（スライド4・5・7）
 //   ・AngularVelocityEstimator … 角速度 ω の推定
@@ -106,10 +106,19 @@ namespace DynamicHighlights
         public float CurrentPhi => PhiOverride ?? (config != null ? config.Phi : 45f);
         // 「A ?? B」は「A が null でなければ A、null なら B」という意味の書き方です。
 
-        /// <summary>制御強度 c = (1 − s)/(1 − s₀)（0 = 制御なし、1 = 元研究と同じ強さ）</summary>
+        /// <summary>
+        /// 試行ごとに「角速度の影響度 k」を変えるための上書き値。動的制御のときだけ使います。
+        /// null なら設定ファイルの値（本番で使う k の真ん中）を使います。考え方は PhiOverride と同じです。
+        /// </summary>
+        public float? InfluenceOverride { get; set; }
+
+        /// <summary>いま使っている角速度の影響度 k</summary>
+        public float CurrentInfluence => InfluenceOverride ?? (config != null ? config.DefaultInfluence : 1f);
+
+        /// <summary>制御強度 c = (1 − s)/(1 − s_ref)（0 = 制御なし、1 = 元研究と同じ強さ、1 より大きいとより強い）</summary>
         public float ControlStrength => condition == ViewingCondition.NoControl
             ? 0f
-            : HighlightMapping.ControlStrength(Slope, config != null ? config.S0 : 1f);
+            : HighlightMapping.ControlStrength(Slope, config != null ? config.SRef : 1f);
 
         /// <summary>上下の向き（ピッチ角）[度]。上を向くとプラス。</summary>
         public float Pitch { get; private set; }
@@ -294,9 +303,11 @@ namespace DynamicHighlights
                 case ViewingCondition.NoControl:
                     return 1f; // 制御なし
                 case ViewingCondition.FixedControl:
-                    return config.S0; // 元にした研究：常に s₀
+                    return config.SRef; // 元にした研究：常に s_ref
                 case ViewingCondition.DynamicControl:
-                    return HighlightMapping.SlopeFromOmega(omega, config.Omega0, config.S0); // スライド7
+                    // 標準角速度 ω_std で元研究と同じ。影響度 k が大きいほど、角速度で s が大きく変わる
+                    return HighlightMapping.SlopeFromOmega(
+                        omega, config.OmegaStd, config.SRef, CurrentInfluence, config.SMin);
                 default:
                     return 1f;
             }
@@ -315,12 +326,12 @@ namespace DynamicHighlights
                     return r;
 
                 case ViewingCondition.FixedControl:
-                    // 元にした研究：s = s₀ 固定の絶対写像
-                    return HighlightMapping.MapAbsolute(r, CurrentPhi, config.W, config.S0, config.L);
+                    // 元にした研究：s = s_ref 固定の絶対写像
+                    return HighlightMapping.MapAbsolute(r, CurrentPhi, config.W, config.SRef, config.L);
 
                 case ViewingCondition.DynamicControl:
                     // 本研究：s = s(ω) の絶対写像   v = F(r; s(ω))
-                    // ※ 頭を急に止めると s が 1 に戻り、r が同じでも v が少し戻る（既知の挙動。実験前に口頭で注意する）
+                    // ※ 頭を急に止めると ω が下がって s が大きくなり、r が同じでも v が少し戻る（既知の挙動。実験前に口頭で注意する）
                     return HighlightMapping.MapAbsolute(r, CurrentPhi, config.W, Slope, config.L);
 
                 default:

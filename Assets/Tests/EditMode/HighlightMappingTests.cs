@@ -2,7 +2,7 @@
 // HighlightMappingTests.cs（自動テスト）
 // ---------------------------------------------------------------------
 // 【このファイルの役割】
-//   HighlightMapping.cs の数式（元研究の論文 2.2〜2.3節、スライド7）が正しく実装されているかを、
+//   HighlightMapping.cs の数式（元研究の論文 2.2〜2.3節、動的制御の s(ω)）が正しく実装されているかを、
 //   自動でチェックする「テスト」です。
 //
 // 【テストとは】
@@ -17,6 +17,7 @@
 //
 // 【ここで使う値】
 //   元研究の論文で最終的に使われた φ = 45°, w = 20°, s = 0.55, L = 5 を基本にします。
+//   動的制御のテストは、標準角速度 60°/秒・傾きの下限 0.4 を使います。
 //   （角のある折れ線の確認だけは、スライド8と同じ s = 0.5 も使います）
 //
 // 【元研究のコードと比べた値について】
@@ -35,7 +36,8 @@ namespace DynamicHighlights.Tests
         private const float W = 20f;
         private const float S0 = 0.55f;   // 元研究の最適値
         private const float L = 5f;       // 元研究のベジェ曲線の長さ
-        private const float Omega0 = 90f;
+        private const float OmegaStd = 60f; // 標準角速度（テスト用の値）
+        private const float SMin = 0.4f;    // 傾きの下限
         private const float Tolerance = 1e-3f; // 許す誤差
 
         // ---------------- 論文の式 2.1〜2.5：端点 ----------------
@@ -195,24 +197,59 @@ namespace DynamicHighlights.Tests
             Assert.AreEqual(-150f, Map(-150f), Tolerance);
         }
 
-        // ---------------- スライド7：s(ω) ----------------
+        // ---------------- 動的制御：s(ω) ----------------
 
         [Test]
-        public void 角速度から傾きsがスライド7の式どおりに決まる()
+        public void 影響度が0ならどの角速度でも先行研究と同じ()
         {
-            Assert.AreEqual(1f, HighlightMapping.SlopeFromOmega(0f, Omega0, S0), Tolerance, "ω=0 → s=1");
-            Assert.AreEqual(0.775f, HighlightMapping.SlopeFromOmega(45f, Omega0, S0), Tolerance, "ω=45 → s=0.775");
-            Assert.AreEqual(0.55f, HighlightMapping.SlopeFromOmega(90f, Omega0, S0), Tolerance, "ω=90 → s=s₀");
-            Assert.AreEqual(0.55f, HighlightMapping.SlopeFromOmega(200f, Omega0, S0), Tolerance, "ω>ω₀ → s=s₀");
-            Assert.AreEqual(0.775f, HighlightMapping.SlopeFromOmega(-45f, Omega0, S0), Tolerance, "左回り（負）でも絶対値で計算");
+            foreach (float omega in new[] { 0f, 30f, 60f, 120f, 300f })
+            {
+                Assert.AreEqual(S0, Slope(omega, 0f), Tolerance, $"ω = {omega}");
+            }
         }
 
         [Test]
-        public void 制御強度cは0から1の範囲になる()
+        public void 標準角速度なら影響度によらず先行研究と同じ()
+        {
+            foreach (float k in new[] { 0f, 0.5f, 1f, 2f })
+            {
+                Assert.AreEqual(S0, Slope(OmegaStd, k), Tolerance, $"k = {k}");
+            }
+        }
+
+        [Test]
+        public void ゆっくりなら制御が弱く速ければ強くなる()
+        {
+            // k = 0.5：ω = 0 → 0.55 + 0.5 × 0.45 = 0.775、ω = 90 → 0.55 − 0.5 × 0.45 × 0.5 = 0.4375
+            Assert.AreEqual(0.775f, Slope(0f, 0.5f), Tolerance, "止まっていても k < 1 なら弱い制御が残る");
+            Assert.AreEqual(0.4375f, Slope(90f, 0.5f), Tolerance);
+            // k = 1：ω = 0 でちょうど制御なし（s = 1）
+            Assert.AreEqual(1f, Slope(0f, 1f), Tolerance);
+            // 影響度が大きいほど、基準からの変化が大きい
+            Assert.Greater(Slope(30f, 1f), Slope(30f, 0.5f));
+            Assert.Less(Slope(70f, 1f), Slope(70f, 0.5f));
+        }
+
+        [Test]
+        public void 傾きは下限と1で頭打ちになる()
+        {
+            Assert.AreEqual(SMin, Slope(300f, 1f), Tolerance, "速すぎても s_min より小さくならない");
+            Assert.AreEqual(1f, Slope(0f, 2f), Tolerance, "遅すぎても 1 を超えない");
+        }
+
+        [Test]
+        public void 左回り負の角速度でも絶対値で計算する()
+        {
+            Assert.AreEqual(Slope(90f, 0.5f), Slope(-90f, 0.5f), Tolerance);
+        }
+
+        [Test]
+        public void 制御強度cは先行研究を1とした強さになる()
         {
             Assert.AreEqual(0f, HighlightMapping.ControlStrength(1f, S0), Tolerance, "s=1 → c=0（制御なし）");
-            Assert.AreEqual(1f, HighlightMapping.ControlStrength(S0, S0), Tolerance, "s=s₀ → c=1（元研究と同じ）");
+            Assert.AreEqual(1f, HighlightMapping.ControlStrength(S0, S0), Tolerance, "s=s_ref → c=1（元研究と同じ）");
             Assert.AreEqual(0.5f, HighlightMapping.ControlStrength(0.775f, S0), Tolerance);
+            Assert.Greater(HighlightMapping.ControlStrength(SMin, S0), 1f, "元研究より強い制御は c > 1");
         }
 
         // ---------------- パラメータのチェック ----------------
@@ -244,12 +281,20 @@ namespace DynamicHighlights.Tests
         [Test]
         public void 止まったままsが戻るとvが動く_既知の挙動()
         {
-            // 動的制御で r = 25° まで速く回すと s = s₀ = 0.55 なので v ≒ 32.42°。
-            // そこで急に止まると s = 1 に戻り v = 25° になる（頭は止まっているのに視界が約 7.4° 戻る）。
+            // 動的制御（k = 1）で r = 25° まで速く回すと s = s_min = 0.4 なので v = 37°。
+            // そこで急に止まると ω = 0 → s = 1 に戻り v = 25° になる（頭は止まっているのに視界が 12° 戻る）。
             // 研究の焦点ではないため、実験前に被験者へ口頭で伝えて対応する挙動です。
-            float vFast = HighlightMapping.MapAbsolute(25f, Phi, W, S0, L);
-            float vStopped = HighlightMapping.MapAbsolute(25f, Phi, W, 1f, L);
-            Assert.AreEqual(7.421f, vFast - vStopped, 0.01f);
+            float vFast = HighlightMapping.MapAbsolute(25f, Phi, W, Slope(300f, 1f), L);
+            float vStopped = HighlightMapping.MapAbsolute(25f, Phi, W, Slope(0f, 1f), L);
+            Assert.AreEqual(12f, vFast - vStopped, 0.01f);
+        }
+
+        [Test]
+        public void 影響度0なら急停止しても視界は動かない()
+        {
+            float vFast = HighlightMapping.MapAbsolute(25f, Phi, W, Slope(300f, 0f), L);
+            float vStopped = HighlightMapping.MapAbsolute(25f, Phi, W, Slope(0f, 0f), L);
+            Assert.AreEqual(0f, vFast - vStopped, Tolerance);
         }
 
         // ---------------- 角度の便利関数 ----------------
@@ -270,6 +315,12 @@ namespace DynamicHighlights.Tests
         }
 
         // テストを短く書くための補助関数
+        // 動的制御の傾き s（標準角速度・基準の傾き・下限はテスト用の値）
+        private static float Slope(float omega, float k)
+        {
+            return HighlightMapping.SlopeFromOmega(omega, OmegaStd, S0, k, SMin);
+        }
+
         // 滑らかな制御関数（元研究の最終形：φ = 45, w = 20, s = 0.55, L = 5）
         private static float Map(float r)
         {

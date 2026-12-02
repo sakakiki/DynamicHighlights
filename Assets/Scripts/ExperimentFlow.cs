@@ -6,20 +6,21 @@
 //   試行の並び（どの条件・どのパターンを、どの順番で、左右どちらで行うか）は ExperimentPlan.cs が作ります。
 //
 // 【実験の組み立て】
+//   ・条件     … 先行研究の制御（制御一定）1つ ＋ 動的制御を影響度 k ごとに n 個（計 n+1 個）
 //   ・パターン … 参加者に何を見てもらうか（見どころの鑑賞 / 見どころより手前の鑑賞 / 見どころより奥の鑑賞）
 //   ・セット   … 同じ条件・同じパターンの試行のまとまり（初期値：右左交互に 6 試行）
-//                セットが終わるたびに、HMD を外してアンケートに答えてもらう（3パターン × 3条件 = 9セット）
-//   ・試行     … 「正面を向く → 合図で開始 → 対象を見て文字を読み上げる → 正面に戻る」の1回分
+//                セットが終わるたびに、HMD を外してアンケートに答えてもらう（3パターン × (n+1) 条件）
+//   ・試行     … 「正面を向く → 合図で開始 → 対象を見る → 正面に戻る」の1回分
 //
 // 【試行の流れ（状態の移り変わり）】
 //
 //   [Setup 準備]  … PC 画面で被験者ID を入力して「実験を開始」
 //        ↓
-//   [Ready 待機] … VR 内に「次は右の見どころを見ます」などの指示を表示。オブジェクトは隠し、制御はかけない。
+//   [Ready 待機] … VR 内に「次は右側の青い箱を見ます」などの指示を表示。オブジェクトは隠し、制御はかけない。
 //        ↓ 実験者が Space キー
-//   [Running 試行中] … リセンターして、その試行の条件・見どころの方向で視線方向制御をかける。
-//                      オブジェクトを置いて表示し、見てもらう対象にだけ文字を出す。ログを記録する。
-//        ↓ 実験者が Space キー（被験者が文字を読み上げて正面に戻ったら。または制限時間）
+//   [Running 試行中] … リセンターして、その試行の条件・見どころの方向・影響度で視線方向制御をかける。
+//                      オブジェクトを置いて表示する。ログを記録する。
+//        ↓ 実験者が Space キー（被験者が鑑賞して正面に戻ったら。または制限時間）
 //   （次の試行があれば Ready に戻る。セットの最後ならアンケートの案内も出す。全部終わったら↓）
 //   [Finished 終了]
 //
@@ -29,10 +30,14 @@
 //   Space … 試行の開始 / 終了
 //   R     … リセンター（いま向いている方向を正面にする）
 //   1/2/3 … 待機中に、いまのセットの残りの試行の条件を強制的に変える（動作確認用）
-//            1 = 通常のVR視聴、2 = 制御一定、3 = 動的制御
+//            1 = 通常（制御なし）、2 = 先行研究、3 = 動的制御（押すたびに影響度 k が次の値になる）
+//
+// 【試行の準備は他のモードでも使う】
+//   PrepareTrialScene() / MeasureGaze() / ResetScene() は、影響度候補値評価モードでも使います
+//   （同じ手順で試行を行うため）。
 //
 // 【他のファイルとの関係】
-//   ExperimentPlan（試行の並び）、GazeDirectionController（条件・見どころの方向の切り替え、リセンター）、
+//   ExperimentPlan（試行の並び）、GazeDirectionController（条件・見どころの方向・影響度の切り替え、リセンター）、
 //   ExperimentLogger（ログの保存）、TargetObject（配置・計測）、InstructionPanel（説明表示）を使います。
 // =====================================================================
 
@@ -93,7 +98,6 @@ namespace DynamicHighlights
         private int _trialIndex;      // いま何番目の試行か（0 から数える）
         private float _trialTime;     // 試行開始からの経過時間 [秒]
         private string _gazedTargetId = ""; // いま見ているオブジェクト
-        private System.Random _random = new System.Random();
         private string _lastSavedMessage = "";
 
         // =================================================================
@@ -103,9 +107,7 @@ namespace DynamicHighlights
         private void Start()
         {
             // 最初は制御なし。オブジェクトは隠しておく。
-            controller.SetCondition(ViewingCondition.NoControl);
-            controller.PhiOverride = null;
-            HideAllTargets();
+            ResetScene();
             instructionPanel.Show("実験の準備中です。\nしばらくお待ちください。");
 
             if (config != null && !config.IsValid(out string message))
@@ -155,7 +157,7 @@ namespace DynamicHighlights
             _trialTime += Time.deltaTime;
 
             // ① どのオブジェクトを見ているかを調べる
-            _gazedTargetId = UpdateGaze();
+            _gazedTargetId = MeasureGaze(_trialTime);
 
             // ② ログに1行書く
             logger.LogFrame(_trialTime, _gazedTargetId);
@@ -178,9 +180,6 @@ namespace DynamicHighlights
         {
             _trials = ExperimentPlan.Build(participantId, config);
 
-            // 被験者ID から乱数の種（シード）を作る → 同じ ID なら同じ文字の並びになる（再現性のため）
-            _random = new System.Random(ExperimentPlan.StableHash(participantId));
-
             _trialIndex = 0;
             _lastSavedMessage = "";
             EnterReady(previous: null);
@@ -193,8 +192,7 @@ namespace DynamicHighlights
         private void EnterReady(PlannedTrial previous)
         {
             CurrentState = State.Ready;
-            controller.SetCondition(ViewingCondition.NoControl); // 待機中は制御しない
-            HideAllTargets();
+            ResetScene(); // 待機中は制御せず、オブジェクトも隠す
 
             PlannedTrial trial = CurrentTrial;
 
@@ -214,8 +212,15 @@ namespace DynamicHighlights
             instructionPanel.Show(
                 header +
                 $"【{setTitle}】\n" +
-                $"次は {ExperimentPlan.DescribeSide(trial.Side)}側 の {DescribeIntendedTarget(trial)} を見ます。\n" +
-                "この表示が正面に見えるように体と顔を向けて、\n準備ができたら実験者に合図してください。");
+                DescribeInstruction(trial) +
+                "\nこの表示が正面に見えるように体と顔を向けて、\n準備ができたら実験者に合図してください。");
+        }
+
+        /// <summary>被験者向けの「次に何を見るか」の文章</summary>
+        public static string DescribeInstruction(PlannedTrial trial)
+        {
+            string target = trial.HasObject ? "「青い箱」" : "「見どころ（黄色い筒）」";
+            return $"次は {ExperimentPlan.DescribeSide(trial.Side)}側 の {target} を見ます。";
         }
 
         /// <summary>本番のセットの数</summary>
@@ -230,27 +235,9 @@ namespace DynamicHighlights
 
             PlannedTrial trial = CurrentTrial;
 
-            // ① いま向いている方向を正面にし、この試行の見どころの方向と条件を設定
-            controller.Recenter();
-            Time.timeScale = 1f; // カメラ挙動チェックのスロー再生が残っていても、本番は必ず等速にする
-            controller.PhiOverride = trial.HighlightYaw;
-            controller.SetCondition(trial.Condition);
+            PrepareTrialScene(trial);
 
-            // ② オブジェクトを置いて表示する。文字は「見てもらう対象」にだけ出す。
-            foreach (TargetObject target in targets)
-            {
-                bool isHighlight = target.targetId == ExperimentPlan.HighlightTargetId;
-                bool used = isHighlight || trial.HasObject;
-                target.SetVisible(used);
-                if (!used) continue;
-
-                target.PlaceAtYaw(isHighlight ? trial.HighlightYaw : trial.ObjectYaw);
-                target.ResetMeasurement();
-                if (target.targetId == trial.IntendedTargetId) target.RandomizeLabel(_random);
-                else target.HideLabel();
-            }
-
-            // ③ ログの記録を開始
+            // ログの記録を開始
             logger.BeginTrial(participantId, trial);
 
             instructionPanel.Hide();
@@ -266,7 +253,7 @@ namespace DynamicHighlights
             if (CurrentState != State.Running) return; // 試行中以外は何もしない
 
             PlannedTrial finished = CurrentTrial;
-            logger.EndTrial(finished, targets.Where(t => t.IsVisible), _trialTime, config);
+            logger.EndTrial(finished, VisibleTargets, _trialTime, config);
             _lastSavedMessage = $"保存しました：{logger.LastFramesFilePath}";
 
             _trialIndex++;
@@ -277,42 +264,60 @@ namespace DynamicHighlights
             else
             {
                 CurrentState = State.Finished;
-                controller.SetCondition(ViewingCondition.NoControl);
-                controller.PhiOverride = null;
-                HideAllTargets();
+                ResetScene();
                 instructionPanel.Show(
                     "すべての試行が終了しました。\nご協力ありがとうございました。\n\n" +
                     "HMD を外して、最後のアンケートに答えてください。");
             }
         }
 
+        // =================================================================
+        // 試行の準備と計測（影響度候補値評価モードでも使う）
+        // =================================================================
+
+        /// <summary>いま表示している（試行で使っている）オブジェクト</summary>
+        public IEnumerable<TargetObject> VisibleTargets => targets.Where(t => t.IsVisible);
+
         /// <summary>
-        /// 待機中に、いまのセットの残りの試行の条件を強制的に変えます（動作確認用）。
+        /// 試行を始める準備をします。いま向いている方向を正面にし、その試行の条件・見どころの方向・影響度を設定して、
+        /// オブジェクトを置いて表示します。
         /// </summary>
-        private void OverrideCondition(ViewingCondition condition)
+        public void PrepareTrialScene(PlannedTrial trial)
         {
-            int setNumber = CurrentTrial.SetNumber;
-            for (int i = _trialIndex; i < _trials.Count && _trials[i].SetNumber == setNumber; i++)
+            // ① いま向いている方向を正面にし、この試行の見どころの方向と条件を設定
+            controller.Recenter();
+            Time.timeScale = 1f; // カメラ挙動チェックのスロー再生が残っていても、本番は必ず等速にする
+            controller.PhiOverride = trial.HighlightYaw;
+            controller.InfluenceOverride = trial.Influence;
+            controller.SetCondition(trial.Condition);
+
+            // ② オブジェクトを置いて表示する
+            foreach (TargetObject target in targets)
             {
-                _trials[i].Condition = condition; // PlannedTrial は class なので、直接書き換えられる
+                bool isHighlight = target.targetId == ExperimentPlan.HighlightTargetId;
+                bool used = isHighlight || trial.HasObject;
+                target.SetVisible(used);
+                if (!used) continue;
+
+                target.PlaceAtYaw(isHighlight ? trial.HighlightYaw : trial.ObjectYaw);
+                target.ResetMeasurement();
             }
-            Debug.Log($"[ExperimentFlow] セット {setNumber} の残りの試行の条件を {condition} に変更しました。");
         }
 
         /// <summary>
-        /// どのオブジェクトを見ているかを調べ、各オブジェクトの計測を進めます。
+        /// どのオブジェクトを見ているかを調べ、表示中のオブジェクトの計測を進めます。
         /// </summary>
+        /// <param name="trialTime">試行開始からの時間 [秒]</param>
         /// <returns>見ているオブジェクトの ID（見ていなければ空文字）</returns>
-        private string UpdateGaze()
+        public string MeasureGaze(float trialTime)
         {
             Transform cameraTransform = controller.viewCamera;
 
             // 表示中のオブジェクトの中で、視野の中心に一番近いものを探す
             TargetObject closest = null;
             float closestAngle = float.MaxValue;
-            foreach (TargetObject target in targets)
+            foreach (TargetObject target in VisibleTargets)
             {
-                if (!target.IsVisible) continue;
                 float angle = target.AngleFromView(cameraTransform);
                 if (angle < closestAngle)
                 {
@@ -324,28 +329,53 @@ namespace DynamicHighlights
             // しきい値以内なら「見ている」
             TargetObject gazed = closestAngle <= config.gazeAngleThreshold ? closest : null;
 
-            foreach (TargetObject target in targets)
+            foreach (TargetObject target in VisibleTargets)
             {
-                if (!target.IsVisible) continue;
-                target.Measure(target == gazed, Time.deltaTime, _trialTime, config.highlightGazedTarget);
+                target.Measure(target == gazed, Time.deltaTime, trialTime, config.highlightGazedTarget);
             }
 
             return gazed != null ? gazed.targetId : "";
         }
 
-        private void HideAllTargets()
+        /// <summary>
+        /// 試行をしていないときの状態に戻します（制御なし、上書きの値を消す、オブジェクトを隠す）。
+        /// </summary>
+        public void ResetScene()
         {
-            foreach (TargetObject target in targets)
-            {
-                target.HideLabel();
-                target.SetVisible(false);
-            }
+            controller.PhiOverride = null;
+            controller.InfluenceOverride = null;
+            controller.SetCondition(ViewingCondition.NoControl);
+            foreach (TargetObject target in targets) target.SetVisible(false);
         }
 
-        /// <summary>見てもらう対象の名前（被験者向けの表示）</summary>
-        private static string DescribeIntendedTarget(PlannedTrial trial)
+        // =================================================================
+        // 動作確認用
+        // =================================================================
+
+        /// <summary>
+        /// 待機中に、いまのセットの残りの試行の条件を強制的に変えます（動作確認用）。
+        /// </summary>
+        private void OverrideCondition(ViewingCondition condition)
         {
-            return trial.HasObject ? "「青い箱」" : "「見どころ（黄色い塔）」";
+            float? influence = null;
+            if (condition == ViewingCondition.DynamicControl)
+            {
+                // 押すたびに、本番で使う影響度の一覧の次の値にする
+                float[] values = config.experimentInfluences;
+                PlannedTrial now = CurrentTrial;
+                int index = now.Condition == ViewingCondition.DynamicControl && now.Influence.HasValue
+                    ? System.Array.FindIndex(values, k => Mathf.Approximately(k, now.Influence.Value))
+                    : -1;
+                influence = values[(index + 1) % values.Length];
+            }
+
+            int setNumber = CurrentTrial.SetNumber;
+            for (int i = _trialIndex; i < _trials.Count && _trials[i].SetNumber == setNumber; i++)
+            {
+                _trials[i].Condition = condition; // PlannedTrial は class なので、直接書き換えられる
+                _trials[i].Influence = influence;
+            }
+            Debug.Log($"[ExperimentFlow] セット {setNumber} の残りの試行の条件を {DescribeCondition(condition, influence)} に変更しました。");
         }
 
         // =================================================================
@@ -367,62 +397,16 @@ namespace DynamicHighlights
             switch (CurrentState)
             {
                 case State.Setup:
-                    GUILayout.Label("被験者ID を入力して「実験を開始」を押してください。");
-                    GUILayout.BeginHorizontal();
-                    GUILayout.Label("被験者ID", GUILayout.Width(90));
-                    participantId = GUILayout.TextField(participantId, GUILayout.Width(150));
-                    GUILayout.EndHorizontal();
-
-                    // この被験者の順番（パターンごとに、その中の条件の順番）
-                    ViewingPattern[] patterns = ExperimentPlan.GetPatternOrder(participantId);
-                    GUILayout.Label("順番：");
-                    for (int p = 0; p < patterns.Length; p++)
-                    {
-                        ViewingCondition[] conditions = ExperimentPlan.GetConditionOrder(participantId, p);
-                        GUILayout.Label($"　{p + 1}. {ExperimentPlan.DescribePattern(patterns[p])}：" +
-                                        string.Join(" → ", conditions.Select(ShortCondition)),
-                            new GUIStyle(GUI.skin.label) { fontSize = 14 });
-                    }
-                    if (GUILayout.Button("実験を開始", GUILayout.Height(36))) BeginExperiment();
+                    DrawSetupPanel();
                     break;
 
                 case State.Ready:
                 case State.Running:
-                    PlannedTrial trial = CurrentTrial;
-                    GUILayout.Label($"被験者：{participantId}　通し {trial.Number}/{_trials.Count}");
-                    GUILayout.Label(trial.IsPractice
-                        ? $"練習　{trial.TrialInSet}/{trial.TrialsInSet}"
-                        : $"セット {trial.SetNumber}/{SetCount}　試行 {trial.TrialInSet}/{trial.TrialsInSet}");
-                    GUILayout.Label($"パターン：{ExperimentPlan.DescribePattern(trial.Pattern)}");
-                    GUILayout.Label($"条件：{DescribeCondition(trial.Condition)}");
-                    GUILayout.Label($"向き：{ExperimentPlan.DescribeSide(trial.Side)}　見どころ {trial.HighlightYaw:F0}°" +
-                                    (trial.HasObject ? $"　青い箱 {trial.ObjectYaw:F0}°" : ""));
-
-                    if (CurrentState == State.Ready)
-                    {
-                        GUILayout.Label("状態：待機中（被験者が正面を向いたら Space で開始）");
-                        if (trial.TrialInSet == 1 && !trial.IsPractice && trial.SetNumber > 1)
-                        {
-                            GUILayout.Label("※ 前のセットのアンケートが終わってから始めてください",
-                                new GUIStyle(GUI.skin.label) { fontSize = 14 });
-                        }
-                    }
-                    else
-                    {
-                        GUILayout.Label($"状態：試行中 {_trialTime:F1} 秒（読み上げて正面に戻ったら Space で終了）");
-                        GUILayout.Label($"注視中：{(_gazedTargetId == "" ? "なし" : _gazedTargetId)}");
-                        foreach (TargetObject target in targets)
-                        {
-                            if (!target.IsVisible) continue;
-                            string reached = target.FirstReachTime >= 0f ? $"{target.FirstReachTime:F1}秒で到達" : "未到達";
-                            string label = target.CurrentLabel == "" ? "（文字なし）" : $"文字「{target.CurrentLabel}」";
-                            GUILayout.Label($"　{target.displayName}：{label}　{reached}");
-                        }
-                    }
+                    DrawTrialPanel();
                     break;
 
                 case State.Finished:
-                    GUILayout.Label("全試行が終了しました。最後のアンケート（順位づけ）をお願いします。");
+                    GUILayout.Label("全試行が終了しました。最後のアンケートをお願いします。");
                     GUILayout.Label($"データの保存先：\n{logger.OutputDirectory}");
                     if (GUILayout.Button("次の被験者へ（Setup に戻る）", GUILayout.Height(32)))
                     {
@@ -444,27 +428,89 @@ namespace DynamicHighlights
             GUILayout.EndArea();
         }
 
+        private void DrawSetupPanel()
+        {
+            GUILayout.Label("被験者ID を入力して「実験を開始」を押してください。");
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("被験者ID", GUILayout.Width(90));
+            participantId = GUILayout.TextField(participantId, GUILayout.Width(150));
+            GUILayout.EndHorizontal();
+
+            // この被験者の順番（パターンごとに、その中の条件の順番）
+            ViewingPattern[] patterns = ExperimentPlan.GetPatternOrder(participantId);
+            GUILayout.Label("順番：");
+            var small = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true };
+            for (int p = 0; p < patterns.Length; p++)
+            {
+                ConditionSpec[] conditions = ExperimentPlan.GetConditionOrder(participantId, p, config);
+                GUILayout.Label($"　{p + 1}. {ExperimentPlan.DescribePattern(patterns[p])}：" +
+                                string.Join(" → ", conditions.Select(c => ShortCondition(c.Condition, c.Influence))), small);
+            }
+            if (GUILayout.Button("実験を開始", GUILayout.Height(36))) BeginExperiment();
+        }
+
+        private void DrawTrialPanel()
+        {
+            PlannedTrial trial = CurrentTrial;
+            GUILayout.Label($"被験者：{participantId}　通し {trial.Number}/{_trials.Count}");
+            GUILayout.Label(trial.IsPractice
+                ? $"練習　{trial.TrialInSet}/{trial.TrialsInSet}"
+                : $"セット {trial.SetNumber}/{SetCount}　試行 {trial.TrialInSet}/{trial.TrialsInSet}");
+            GUILayout.Label($"パターン：{ExperimentPlan.DescribePattern(trial.Pattern)}");
+            GUILayout.Label($"条件：{DescribeCondition(trial.Condition, trial.Influence)}");
+            GUILayout.Label($"向き：{ExperimentPlan.DescribeSide(trial.Side)}　見どころ {trial.HighlightYaw:F0}°" +
+                            (trial.HasObject ? $"　青い箱 {trial.ObjectYaw:F0}°" : ""));
+
+            if (CurrentState == State.Ready)
+            {
+                GUILayout.Label("状態：待機中（被験者が正面を向いたら Space で開始）");
+                if (trial.TrialInSet == 1 && !trial.IsPractice && trial.SetNumber > 1)
+                {
+                    GUILayout.Label("※ 前のセットのアンケートが終わってから始めてください",
+                        new GUIStyle(GUI.skin.label) { fontSize = 14 });
+                }
+            }
+            else
+            {
+                GUILayout.Label($"状態：試行中 {_trialTime:F1} 秒（鑑賞して正面に戻ったら Space で終了）");
+                GUILayout.Label($"注視中：{(_gazedTargetId == "" ? "なし" : _gazedTargetId)}");
+                foreach (TargetObject target in VisibleTargets)
+                {
+                    string reached = target.FirstReachTime >= 0f ? $"{target.FirstReachTime:F1}秒で到達" : "未到達";
+                    GUILayout.Label($"　{target.displayName}：{reached}　注視 {target.DwellTime:F1}秒");
+                }
+            }
+        }
+
         /// <summary>条件の日本語名を返します。</summary>
         public static string DescribeCondition(ViewingCondition condition)
         {
             switch (condition)
             {
-                case ViewingCondition.NoControl: return "通常のVR視聴（制御なし）";
-                case ViewingCondition.FixedControl: return "制御一定（元研究）";
+                case ViewingCondition.NoControl: return "通常（制御なし）";
+                case ViewingCondition.FixedControl: return "先行研究（制御一定）";
                 case ViewingCondition.DynamicControl: return "動的制御（本研究）";
                 default: return condition.ToString();
             }
         }
 
+        /// <summary>条件の日本語名を、影響度 k も付けて返します。</summary>
+        public static string DescribeCondition(ViewingCondition condition, float? influence)
+        {
+            string name = DescribeCondition(condition);
+            return condition == ViewingCondition.DynamicControl && influence.HasValue
+                ? $"{name} k = {influence.Value:0.###}"
+                : name;
+        }
+
         /// <summary>条件の短い名前（実験者パネルの一覧用）</summary>
-        private static string ShortCondition(ViewingCondition condition)
+        private static string ShortCondition(ViewingCondition condition, float? influence)
         {
             switch (condition)
             {
                 case ViewingCondition.NoControl: return "通常";
-                case ViewingCondition.FixedControl: return "一定";
-                case ViewingCondition.DynamicControl: return "動的";
-                default: return condition.ToString();
+                case ViewingCondition.FixedControl: return "先行研究";
+                default: return $"動的 k={influence:0.###}";
             }
         }
     }

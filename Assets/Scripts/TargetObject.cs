@@ -3,17 +3,14 @@
 // ---------------------------------------------------------------------
 // 【このファイルの役割】
 //   鑑賞の対象になるオブジェクトに付けるスクリプトです。シーンには2つあります。
-//     ・見どころ（黄色い塔。ID = Highlight）
+//     ・見どころ（黄色い筒。ID = Highlight）
 //     ・鑑賞対象（青い箱。ID = Object。「手前の鑑賞」「奥の鑑賞」のパターンで使う）
 //   試行ごとに、ExperimentFlow が PlaceAtYaw() で置く方向を変え、SetVisible() で表示を切り替えます。
 //
-//   このスクリプトは次のことをします。
-//     ① オブジェクトに表示する文字（ランダムな3文字）を試行ごとに変える
-//        → 「その文字を読み上げてもらう」ことで、ちゃんと見えたかを客観的に確かめられる
-//     ② 「視野の中心付近にあるか（＝見ているか）」を判定し、
-//        ・初めて見た時刻（到達時間）
-//        ・見ていた合計時間（注視時間）
-//        を記録する
+//   このスクリプトは「視野の中心付近にあるか（＝見ているか）」を判定し、
+//     ・初めて見た時刻（到達時間）
+//     ・見ていた合計時間（注視時間）
+//   を記録します。
 //
 // 【「見ている」の判定方法】
 //   カメラの正面方向と、カメラからオブジェクトへの方向の「角度」を計算し、
@@ -26,14 +23,12 @@
 //   一番中心に近いものを「注視中」として Measure() を呼びます。
 // =====================================================================
 
-using DynamicHighlights.Util;
 using UnityEngine;
-using UnityEngine.UI;
 
 namespace DynamicHighlights
 {
     /// <summary>
-    /// 鑑賞対象のオブジェクト。表示文字の変更と、到達時間・注視時間の計測を行います。
+    /// 鑑賞対象のオブジェクト。表示の切り替えと配置、到達時間・注視時間の計測を行います。
     /// </summary>
     public class TargetObject : MonoBehaviour
     {
@@ -44,11 +39,6 @@ namespace DynamicHighlights
 
         [Tooltip("実験者向けの表示名。例：見どころ")]
         public string displayName = "見どころ";
-
-        [Header("■ 表示")]
-
-        [Tooltip("オブジェクトの上に表示する文字（UI の Text）")]
-        public Text labelText;
 
         [Tooltip("注視中に色を変える対象（ExperimentConfig の highlightGazedTarget が ON のときだけ）")]
         public Renderer bodyRenderer;
@@ -61,22 +51,15 @@ namespace DynamicHighlights
         /// <summary>見ていた時間の合計 [秒]</summary>
         public float DwellTime { get; private set; }
 
-        /// <summary>いま表示している文字</summary>
-        public string CurrentLabel { get; private set; } = "";
-
         // 色を戻すために、元の色を覚えておく
         private Color _originalColor;
         private bool _hasOriginalColor;
-
-        // 読み間違えやすい文字（0 と O、1 と I など）を除いた文字の一覧
-        private const string LabelCharacters = "ACEFHKLMNPRTUVXYZ2345789";
 
         /// <summary>
         /// Awake はオブジェクトが作られたときに最初に1回呼ばれます。
         /// </summary>
         private void Awake()
         {
-            JapaneseFont.ApplyTo(labelText);
             if (bodyRenderer != null)
             {
                 _originalColor = bodyRenderer.material.color;
@@ -92,30 +75,6 @@ namespace DynamicHighlights
             FirstReachTime = -1f;
             DwellTime = 0f;
             SetGazedVisual(false, false);
-        }
-
-        /// <summary>
-        /// 表示する文字をランダムな3文字に変えます。
-        /// </summary>
-        /// <param name="random">乱数を作る道具（System.Random）</param>
-        public void RandomizeLabel(System.Random random)
-        {
-            char[] chars = new char[3];
-            for (int i = 0; i < chars.Length; i++)
-            {
-                chars[i] = LabelCharacters[random.Next(LabelCharacters.Length)];
-            }
-            CurrentLabel = new string(chars);
-            if (labelText != null) labelText.text = CurrentLabel;
-        }
-
-        /// <summary>
-        /// 文字を隠します（試行と試行の間に、先に答えを覚えられないようにするため）。
-        /// </summary>
-        public void HideLabel()
-        {
-            CurrentLabel = "";
-            if (labelText != null) labelText.text = "";
         }
 
         /// <summary>いま表示されている（試行で使っている）か</summary>
@@ -144,7 +103,7 @@ namespace DynamicHighlights
             var direction = new Vector3(Mathf.Sin(radian), 0f, Mathf.Cos(radian)); // 0° → +Z、90° → +X
             transform.position = direction * distance + new Vector3(0f, position.y, 0f);
 
-            // 「被験者から見て奥の方向」を向かせると、文字が正しい向きで読めます
+            // 「被験者から見て奥の方向」を向かせて、オブジェクトの向きをそろえます
             transform.rotation = Quaternion.LookRotation(direction);
         }
 

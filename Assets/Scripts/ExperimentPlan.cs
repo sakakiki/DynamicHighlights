@@ -7,31 +7,37 @@
 //   Unity のシーンには触らない純粋な計算なので、EditMode テストで並びを確かめられます。
 //
 // 【用語】
-//   条件（ViewingCondition）… 通常のVR視聴 / 制御一定（元研究）/ 動的制御（本研究）
+//   条件（ConditionSpec）… 「先行研究の制御（制御一定）」1つと、
+//       「動的制御」を角速度の影響度 k の値ごとに n 個（本番で使う k は設定ファイルの一覧）。計 n+1 個。
+//       通常のVR視聴（制御なし）は本番の条件に含めず、練習でだけ使います。
 //   パターン（ViewingPattern）… 何を見てもらうか（参加者の「意図」）
-//       見どころの鑑賞      … 見どころ（黄色い塔）を見る        （初期値：見どころ 45°）
+//       見どころの鑑賞        … 見どころ（黄色い筒）を見る        （初期値：見どころ 45°）
 //       見どころより手前の鑑賞 … 見どころより手前の青い箱を見る   （初期値：見どころ 60°、箱 30°）
 //       見どころより奥の鑑賞   … 見どころより奥の青い箱を見る     （初期値：見どころ 30°、箱 60°）
 //   セット … 同じ条件・同じパターンの試行のまとまり。セットが終わるたびにアンケートに答える。
 //            1セット = 左右交互に（trialsPerSide × 2）試行。初期値は 3 × 2 = 6 試行。
-//   試行   … 「正面 → 対象を見る（文字を読み上げる）→ 正面に戻る」の1回分。
+//   試行   … 「正面 → 対象を見る → 正面に戻る」の1回分。
 //
 // 【並べ方】
 //   元研究の評価1（見どころの大きさ w ごとにまとめ、その中で傾き s の順番を入れ替え）にならい、
-//   「パターンごとにまとめ、その中で3条件を続けて行う」並べ方にしています。
-//     例：見どころの鑑賞（通常 → 制御一定 → 動的）→ 奥の鑑賞（…）→ 手前の鑑賞（…）
+//   「パターンごとにまとめ、その中で全条件を続けて行う」並べ方にしています。
+//     例：見どころの鑑賞（動的 k=1 → 先行研究 → 動的 k=0.5 → …）→ 奥の鑑賞（…）→ 手前の鑑賞（…）
 //   ・パターンの順番 … 被験者番号で、3パターンの並べ方6通りを順番に割り当てる
-//   ・条件の順番     … 被験者番号とパターンの位置で、3条件の並べ方6通りから選ぶ
-//                       （パターンごとに違う並べ方になるようにずらす）
-//   被験者を6の倍数の人数集めると、どの並べ方も同じ回数ずつ使われます（カウンターバランス）。
+//   ・条件の順番     … 「釣り合い型ラテン方格（Williams 法）」の表の行を、被験者番号とパターンの位置で選ぶ。
+//                       この表では、どの条件もすべての順番に同じ回数ずつ現れ、
+//                       「どの条件の直後にどの条件が来るか」も同じ回数になる（順番の影響が打ち消される）。
+//                       表の行数は、条件が偶数個なら条件の数、奇数個ならその2倍。
 //   ・左右 … セットの中では右左交互。最初が右か左かは、被験者IDとセット番号から決めた乱数で選ぶ。
+//   被験者を「6 と表の行数の公倍数」の人数集めると、パターンの順番も条件の順番も偏らなくなります。
 //
 // 【他のファイルとの関係】
 //   ExperimentFlow.cs が実験の開始時に Build() を呼び、できた一覧の順に試行を進めます。
 //   ExperimentLogger.cs は、各試行の情報（PlannedTrial）を CSV に書き出します。
+//   CandidateEvaluationMode.cs（影響度候補値評価モード）も CreateTrial() で試行を作ります。
 // =====================================================================
 
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 using UnityEngine;
 
@@ -42,7 +48,7 @@ namespace DynamicHighlights
     /// </summary>
     public enum ViewingPattern
     {
-        /// <summary>見どころの鑑賞：見どころ（黄色い塔）を見る</summary>
+        /// <summary>見どころの鑑賞：見どころ（黄色い筒）を見る</summary>
         Highlight = 0,
 
         /// <summary>見どころより手前の鑑賞：見どころより正面寄りにある鑑賞対象（青い箱）を見る</summary>
@@ -50,6 +56,24 @@ namespace DynamicHighlights
 
         /// <summary>見どころより奥の鑑賞：見どころより外側にある鑑賞対象（青い箱）を見る</summary>
         BeyondHighlight = 2,
+    }
+
+    /// <summary>
+    /// 本番で比べる条件の1つです（先行研究の制御、または影響度 k の動的制御）。
+    /// </summary>
+    public readonly struct ConditionSpec
+    {
+        /// <summary>視聴条件</summary>
+        public readonly ViewingCondition Condition;
+
+        /// <summary>角速度の影響度 k（動的制御のときだけ値がある）</summary>
+        public readonly float? Influence;
+
+        public ConditionSpec(ViewingCondition condition, float? influence = null)
+        {
+            Condition = condition;
+            Influence = influence;
+        }
     }
 
     /// <summary>
@@ -75,6 +99,9 @@ namespace DynamicHighlights
 
         /// <summary>視聴条件</summary>
         public ViewingCondition Condition;
+
+        /// <summary>角速度の影響度 k（動的制御のときだけ値がある。null ならそれ以外）</summary>
+        public float? Influence;
 
         /// <summary>パターン</summary>
         public ViewingPattern Pattern;
@@ -109,8 +136,8 @@ namespace DynamicHighlights
         /// <summary>鑑賞対象（青い箱）の ID</summary>
         public const string ObjectTargetId = "Object";
 
-        // 3つのものの並べ方6通り（0, 1, 2 の並び）。条件にもパターンにも使います。
-        private static readonly int[][] Orders =
+        // 3つのパターンの並べ方6通り（0, 1, 2 の並び）。パターンの順番に使います。
+        private static readonly int[][] PatternOrders =
         {
             new[] { 0, 1, 2 },
             new[] { 1, 2, 0 },
@@ -120,21 +147,19 @@ namespace DynamicHighlights
             new[] { 2, 1, 0 },
         };
 
-        private static readonly ViewingCondition[] Conditions =
-        {
-            ViewingCondition.NoControl, ViewingCondition.FixedControl, ViewingCondition.DynamicControl,
-        };
-
         private static readonly ViewingPattern[] Patterns =
         {
             ViewingPattern.Highlight, ViewingPattern.BeforeHighlight, ViewingPattern.BeyondHighlight,
         };
 
+        /// <summary>3つのパターン（表示順）</summary>
+        public static ViewingPattern[] AllPatterns => (ViewingPattern[])Patterns.Clone();
+
         /// <summary>
         /// 被験者1人分の試行の一覧を作ります。
         /// </summary>
         /// <param name="participantId">被験者ID（例：P01）。数字の部分で順番が決まる</param>
-        /// <param name="config">設定ファイル（パターンの角度、1セットの試行数、練習の有無）</param>
+        /// <param name="config">設定ファイル（パターンの角度、影響度の一覧、1セットの試行数、練習の有無）</param>
         public static List<PlannedTrial> Build(string participantId, ExperimentConfig config)
         {
             var trials = new List<PlannedTrial>();
@@ -147,19 +172,19 @@ namespace DynamicHighlights
                 {
                     int side = i % 2 == 0 ? 1 : -1;
                     trials.Add(CreateTrial(config, number++, 0, i + 1, Patterns.Length,
-                        ViewingCondition.NoControl, Patterns[i], side));
+                        new ConditionSpec(ViewingCondition.NoControl), Patterns[i], side));
                 }
             }
 
-            // ② 本番：パターンごとにまとめ、その中で3条件を1セットずつ行う
+            // ② 本番：パターンごとにまとめ、その中で全条件を1セットずつ行う
             ViewingPattern[] patternOrder = GetPatternOrder(participantId);
             int setNumber = 1;
             int trialsInSet = Mathf.Max(1, config.trialsPerSide) * 2;
 
             for (int p = 0; p < patternOrder.Length; p++)
             {
-                ViewingCondition[] conditionOrder = GetConditionOrder(participantId, p);
-                foreach (ViewingCondition condition in conditionOrder)
+                ConditionSpec[] conditionOrder = GetConditionOrder(participantId, p, config);
+                foreach (ConditionSpec condition in conditionOrder)
                 {
                     // 最初の向き（右か左か）を、被験者とセットごとに決まった乱数で選ぶ
                     var random = new System.Random(StableHash(participantId) * 31 + setNumber);
@@ -180,9 +205,10 @@ namespace DynamicHighlights
 
         /// <summary>
         /// 1回の試行の計画を作ります。パターンに応じて見どころと鑑賞対象の角度を決めます。
+        /// （影響度候補値評価モードでも使うので public にしています）
         /// </summary>
-        private static PlannedTrial CreateTrial(ExperimentConfig config, int number, int setNumber, int trialInSet,
-            int trialsInSet, ViewingCondition condition, ViewingPattern pattern, int side)
+        public static PlannedTrial CreateTrial(ExperimentConfig config, int number, int setNumber, int trialInSet,
+            int trialsInSet, ConditionSpec condition, ViewingPattern pattern, int side)
         {
             float highlightAngle;
             float objectAngle;
@@ -208,7 +234,8 @@ namespace DynamicHighlights
                 SetNumber = setNumber,
                 TrialInSet = trialInSet,
                 TrialsInSet = trialsInSet,
-                Condition = condition,
+                Condition = condition.Condition,
+                Influence = condition.Influence,
                 Pattern = pattern,
                 Side = side,
                 HighlightYaw = side * highlightAngle,
@@ -222,26 +249,92 @@ namespace DynamicHighlights
         /// </summary>
         public static ViewingPattern[] GetPatternOrder(string participantId)
         {
-            int[] order = Orders[IndexFor(ExtractNumber(participantId) - 1)];
+            int[] order = PatternOrders[Mod(ExtractNumber(participantId) - 1, PatternOrders.Length)];
             return new[] { Patterns[order[0]], Patterns[order[1]], Patterns[order[2]] };
         }
 
         /// <summary>
+        /// 本番で比べる条件の一覧を返します。0 番目が先行研究の制御、1 番目以降が動的制御（影響度の一覧の順）。
+        /// </summary>
+        public static List<ConditionSpec> ExperimentConditions(ExperimentConfig config)
+        {
+            var list = new List<ConditionSpec> { new ConditionSpec(ViewingCondition.FixedControl) };
+            foreach (float k in config.experimentInfluences)
+            {
+                list.Add(new ConditionSpec(ViewingCondition.DynamicControl, k));
+            }
+            return list;
+        }
+
+        /// <summary>
         /// 被験者ID と「何番目のパターンか」から、そのパターンの中での条件の順番を決めます。
-        /// パターンの位置ごとに並べ方をずらすので、同じ被験者でもパターンごとに順番が変わります。
+        /// パターンの位置ごとに表の行をずらすので、同じ被験者でもパターンごとに順番が変わります。
         /// </summary>
         /// <param name="participantId">被験者ID</param>
         /// <param name="patternPosition">何番目のパターンか（0, 1, 2）</param>
-        public static ViewingCondition[] GetConditionOrder(string participantId, int patternPosition)
+        /// <param name="config">設定ファイル（条件の一覧を作るのに使う）</param>
+        public static ConditionSpec[] GetConditionOrder(string participantId, int patternPosition,
+            ExperimentConfig config)
         {
-            int[] order = Orders[IndexFor(ExtractNumber(participantId) - 1 + patternPosition * 2)];
-            return new[] { Conditions[order[0]], Conditions[order[1]], Conditions[order[2]] };
+            List<ConditionSpec> conditions = ExperimentConditions(config);
+            int[][] square = BalancedLatinSquare(conditions.Count);
+
+            int row = Mod(ExtractNumber(participantId) - 1 + patternPosition, square.Length);
+            var order = new ConditionSpec[conditions.Count];
+            for (int i = 0; i < order.Length; i++) order[i] = conditions[square[row][i]];
+            return order;
         }
 
-        /// <summary>並べ方6通りのどれを使うか（0〜5）。負の数でも正しく割った余りにする。</summary>
-        private static int IndexFor(int value)
+        /// <summary>
+        /// 釣り合い型ラテン方格（Williams 法）の表を作ります。
+        /// <para>
+        /// 返すのは「順番の表」で、1行が1人分の順番、中身は条件の番号（0 〜 n−1）です。<br/>
+        /// ・どの列（何番目か）にも、各条件が同じ回数ずつ現れます。<br/>
+        /// ・「条件 a の直後に条件 b」という組が、すべての (a, b) で同じ回数ずつ現れます。<br/>
+        /// n が偶数なら n 行、奇数なら 2n 行（逆順の行を足して釣り合わせる）です。
+        /// </para>
+        /// <para>
+        /// 作り方：1行目を 0, 1, n−1, 2, n−2, 3, …とし、i 行目はそのすべての数に i を足して n で割った余りにします。
+        /// 例（n = 4）：0 1 3 2 ／ 1 2 0 3 ／ 2 3 1 0 ／ 3 0 2 1
+        /// </para>
+        /// </summary>
+        /// <param name="n">条件の数（1 以上）</param>
+        public static int[][] BalancedLatinSquare(int n)
         {
-            return ((value % Orders.Length) + Orders.Length) % Orders.Length;
+            // 1行目を作る：小さい方から 1, 2, …、大きい方から n−1, n−2, … を交互に取る
+            var first = new int[n];
+            int low = 1, high = n - 1;
+            for (int j = 1; j < n; j++)
+            {
+                first[j] = j % 2 == 1 ? low++ : high--;
+            }
+
+            var rows = new List<int[]>();
+            for (int i = 0; i < n; i++)
+            {
+                var row = new int[n];
+                for (int j = 0; j < n; j++) row[j] = (first[j] + i) % n;
+                rows.Add(row);
+            }
+
+            // 条件が奇数個のときは、そのままだと「直後に来る組」の回数が偏るので、逆順の行も使う
+            if (n % 2 == 1 && n > 1)
+            {
+                int count = rows.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    var reversed = (int[])rows[i].Clone();
+                    System.Array.Reverse(reversed);
+                    rows.Add(reversed);
+                }
+            }
+            return rows.ToArray();
+        }
+
+        /// <summary>割り算の余り（負の数でも 0 以上になる）</summary>
+        private static int Mod(int value, int divisor)
+        {
+            return ((value % divisor) + divisor) % divisor;
         }
 
         /// <summary>
@@ -281,6 +374,17 @@ namespace DynamicHighlights
                 case ViewingPattern.BeforeHighlight: return "見どころより手前の鑑賞";
                 case ViewingPattern.BeyondHighlight: return "見どころより奥の鑑賞";
                 default: return pattern.ToString();
+            }
+        }
+
+        /// <summary>条件の名前を CSV やファイル名用の文字にします（例：Fixed、Dynamic_k0.5）。</summary>
+        public static string ConditionCode(ViewingCondition condition, float? influence)
+        {
+            switch (condition)
+            {
+                case ViewingCondition.NoControl: return "NoControl";
+                case ViewingCondition.FixedControl: return "Fixed";
+                default: return "Dynamic_k" + (influence ?? 0f).ToString("0.###", CultureInfo.InvariantCulture);
             }
         }
 

@@ -23,7 +23,7 @@
 //       ExperimentSystem    … 実験のスクリプト一式（HeadPoseSource, GazeDirectionController,
 //                              ExperimentLogger, ExperimentFlow, DebugHud）
 //       InstructionCanvas   … 正面に浮かぶ説明パネル
-//       Targets             … 見どころ（黄色い塔）と鑑賞対象（青い箱）の2つ。
+//       Targets             … 見どころ（黄色い筒）と鑑賞対象（青い箱）の2つ。
 //                              置く方向は試行ごとに ExperimentFlow が変える（ここでは最初の位置に置くだけ）
 //
 // 【エディタ拡張とは】
@@ -334,7 +334,7 @@ namespace DynamicHighlights.EditorTools
         /// <summary>
         /// 鑑賞のオブジェクトを2つ作ります。
         /// <para>
-        /// ・見どころ（黄色い塔、ID = Highlight）… 元研究と同じく1か所だけ。横幅は見どころ範囲 w の角度に合わせる。
+        /// ・見どころ（黄色い筒、ID = Highlight）… 元研究と同じく1か所だけ。横幅は見どころ範囲 w の角度に合わせる。
         /// ・鑑賞対象（青い箱、ID = Object）… 見どころではない物。「手前の鑑賞」「奥の鑑賞」のパターンで、
         ///   「見どころ以外を見たいとき」の見やすさを測るために使う（本研究で追加）。
         /// 置く方向は試行ごとに ExperimentFlow が PlaceAtYaw() で変えます。ここでは最初の位置に置くだけです。
@@ -348,7 +348,7 @@ namespace DynamicHighlights.EditorTools
             // 見どころの横幅 [m]：距離 D の所で角度 w に見える幅 = 2·D·tan(w/2)
             float highlightDiameter = 2f * TargetDistance * Mathf.Tan(config.W / 2f * Mathf.Deg2Rad);
 
-            targets.Add(CreateTarget(parent.transform, ExperimentPlan.HighlightTargetId, "見どころ（黄色い塔）",
+            targets.Add(CreateTarget(parent.transform, ExperimentPlan.HighlightTargetId, "見どころ（黄色い筒）",
                 config.Phi, PrimitiveType.Cylinder, new Color(0.9f, 0.7f, 0.2f), highlightDiameter));
             targets.Add(CreateTarget(parent.transform, ExperimentPlan.ObjectTargetId, "鑑賞対象（青い箱）",
                 config.beforePatternObjectAngle, PrimitiveType.Cube, new Color(0.25f, 0.45f, 0.85f), 0.8f));
@@ -364,7 +364,7 @@ namespace DynamicHighlights.EditorTools
             PrimitiveType shape, Color color, float size)
         {
             // 根元の GameObject：目の高さに置く（注視の判定はこの位置で行う）
-            // LookRotation で「カメラから見て奥の方向」を向かせると、文字が正しい向きで読めます。
+            // LookRotation で「カメラから見て奥の方向」を向かせて、オブジェクトの向きをそろえます。
             Vector3 direction = DirectionFromYaw(yaw);
             var root = new GameObject($"Target_{id}");
             root.transform.SetParent(parent, false);
@@ -376,7 +376,7 @@ namespace DynamicHighlights.EditorTools
             body.GetComponent<Renderer>().sharedMaterial = GetOrCreateMaterial($"Target_{id.Split('_')[0]}", color);
             if (shape == PrimitiveType.Cylinder)
             {
-                // 見どころは床から伸びる塔の形（高さ 3.2m、横幅は見どころ範囲 w に合わせる）
+                // 見どころは床から伸びる筒の形（高さ 3.2m、横幅は見どころ範囲 w に合わせる）
                 body.transform.localScale = new Vector3(size, EyeHeight, size);
             }
             else
@@ -390,31 +390,9 @@ namespace DynamicHighlights.EditorTools
                 stand.GetComponent<Renderer>().sharedMaterial = GetOrCreateMaterial("Post", new Color(0.3f, 0.3f, 0.3f));
             }
 
-            // 文字の看板（白地に黒文字）
-            var canvasObject = new GameObject("LabelCanvas");
-            canvasObject.transform.SetParent(root.transform, false);
-            var canvas = canvasObject.AddComponent<Canvas>();
-            canvas.renderMode = RenderMode.WorldSpace;
-            var rect = canvasObject.GetComponent<RectTransform>();
-            rect.sizeDelta = new Vector2(160f, 60f);
-            rect.localPosition = new Vector3(0f, 0.75f, -(size / 2f + 0.2f)); // 本体の少し上・手前（本体の表面より 0.2m 手前）
-            rect.localScale = Vector3.one * 0.004f;             // 160 × 0.004 = 0.64m の幅
-
-            var backgroundObject = new GameObject("Background", typeof(RectTransform));
-            backgroundObject.transform.SetParent(canvasObject.transform, false);
-            StretchToParent(backgroundObject.GetComponent<RectTransform>());
-            backgroundObject.AddComponent<Image>().color = Color.white;
-
-            var textObject = new GameObject("Label", typeof(RectTransform));
-            textObject.transform.SetParent(canvasObject.transform, false);
-            StretchToParent(textObject.GetComponent<RectTransform>());
-            Text text = CreateText(textObject, 40, Color.black);
-            text.text = "ABC";
-
             var target = root.AddComponent<TargetObject>();
             target.targetId = id;
             target.displayName = displayName;
-            target.labelText = text;
             target.bodyRenderer = body.GetComponent<Renderer>();
             return target;
         }

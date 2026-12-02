@@ -85,6 +85,9 @@ namespace DynamicHighlights
         [Tooltip("コントローラーの入力")]
         public ControllerInput controllerInput;
 
+        [Tooltip("影響度候補値評価モード")]
+        public CandidateEvaluationMode candidateMode;
+
         [Tooltip("標準角速度測定モード")]
         public StandardOmegaMeasurementMode measurementMode;
 
@@ -109,7 +112,7 @@ namespace DynamicHighlights
         /// <summary>動いている追加モード（無ければ null）</summary>
         public ExperimentModeBase ActiveMode => Modes.FirstOrDefault(m => m != null && m.IsActive);
 
-        private IEnumerable<ExperimentModeBase> Modes => new ExperimentModeBase[] { measurementMode };
+        private IEnumerable<ExperimentModeBase> Modes => new ExperimentModeBase[] { candidateMode, measurementMode };
 
         private List<PlannedTrial> _trials = new List<PlannedTrial>(); // この被験者の試行の一覧
         private int _trialIndex;      // いま何番目の試行か（0 から数える）
@@ -471,7 +474,7 @@ namespace DynamicHighlights
         {
             GUILayout.Label("被験者ID を入力して「実験を開始」を押してください。");
             GUILayout.BeginHorizontal();
-            GUILayout.Label("被験者ID", GUILayout.Width(90));
+            GUILayout.Label("被験者ID", GUILayout.Width(90)); // 評価モードでは評価者ID として使う
             participantId = GUILayout.TextField(participantId, GUILayout.Width(150));
             GUILayout.EndHorizontal();
 

@@ -168,6 +168,49 @@ namespace DynamicHighlights.Tests
         }
 
         [UnityTest]
+        public IEnumerator 影響度候補値評価モードで採点が保存される()
+        {
+            _flow.logger.outputFolderName = TestFolder;
+            string folder = _flow.logger.OutputDirectory;
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+
+            CandidateEvaluationMode mode = _flow.candidateMode;
+            Assert.IsNotNull(mode, "評価モードがシーンにありません（シーンを作り直してください）");
+            _flow.participantId = "E01";
+            mode.Begin();
+
+            // 基準（制御なし）の6試行 → 5点として保存される
+            for (int i = 0; i < 6; i++)
+            {
+                mode.StartTrial();
+                Assert.AreEqual(ViewingCondition.NoControl, _controller.condition, "基準は制御なし");
+                yield return Wait(2);
+                mode.EndTrial();
+            }
+
+            // 最初の候補の6試行 → 採点画面になる
+            for (int i = 0; i < 6; i++)
+            {
+                mode.StartTrial();
+                Assert.AreEqual(ViewingCondition.DynamicControl, _controller.condition, "候補は動的制御");
+                yield return Wait(2);
+                mode.EndTrial();
+            }
+            Assert.AreEqual(CandidateEvaluationMode.Phase.Scoring, mode.CurrentPhase);
+            mode.SetScore(8);
+            mode.ConfirmScore();
+
+            string[] lines = File.ReadAllLines(mode.ScoreFilePath);
+            Assert.AreEqual(3, lines.Length, "見出し + 基準 + 1候補");
+            StringAssert.Contains(",none,5,", lines[1]);
+            StringAssert.Contains(",8,", lines[2]);
+
+            mode.End();
+            Assert.IsFalse(mode.IsActive);
+            Directory.Delete(folder, true);
+        }
+
+        [UnityTest]
         public IEnumerator 自動再生のパターンで頭が動く()
         {
             CameraCheckDriver driver = GetOrAddDriver();

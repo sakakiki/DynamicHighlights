@@ -90,7 +90,8 @@ namespace DynamicHighlights
         /// </summary>
         /// <param name="participantId">被験者ID（例：P01）</param>
         /// <param name="trial">この試行の計画（セット・パターン・条件・向きなど）</param>
-        public void BeginTrial(string participantId, PlannedTrial trial)
+        /// <param name="filePrefix">ファイル名の先頭に付ける文字（評価モードでは "CandidateEval_"）</param>
+        public void BeginTrial(string participantId, PlannedTrial trial, string filePrefix = "")
         {
             EndFrameLog(); // 前のファイルが開いたままなら閉じる
 
@@ -100,9 +101,11 @@ namespace DynamicHighlights
             Directory.CreateDirectory(OutputDirectory); // フォルダが無ければ作る
 
             // ファイル名：被験者ID_Sセット番号_Tセット内の試行番号_パターン_向き_条件名_日時_frames.csv
-            string label = trial.IsPractice ? "Practice" : ExperimentPlan.ConditionCode(trial.Condition, trial.Influence);
+            string label = trial.IsPractice && filePrefix == ""
+                ? "Practice"
+                : ExperimentPlan.ConditionCode(trial.Condition, trial.Influence);
             string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", Invariant);
-            string fileName = $"{Sanitize(participantId)}_S{trial.SetNumber}_T{trial.TrialInSet}_" +
+            string fileName = $"{filePrefix}{Sanitize(participantId)}_S{trial.SetNumber}_T{trial.TrialInSet}_" +
                               $"{PatternCode(trial.Pattern)}_{ExperimentPlan.SideCode(trial.Side)}_{label}_{timestamp}_frames.csv";
             LastFramesFilePath = Path.Combine(OutputDirectory, fileName);
 
@@ -148,6 +151,14 @@ namespace DynamicHighlights
                 _influenceText,
                 controller.Pitch,
                 gazeTargetId));
+        }
+
+        /// <summary>
+        /// フレームログを閉じるだけで、まとめファイルには書きません（影響度候補値評価モード用）。
+        /// </summary>
+        public void EndFrameLogOnly()
+        {
+            EndFrameLog();
         }
 
         /// <summary>

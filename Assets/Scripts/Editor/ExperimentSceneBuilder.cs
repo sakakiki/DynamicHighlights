@@ -23,6 +23,7 @@
 //       ExperimentSystem    … 実験のスクリプト一式（HeadPoseSource, GazeDirectionController,
 //                              ExperimentLogger, ExperimentFlow, DebugHud）
 //       InstructionCanvas   … 正面に浮かぶ説明パネル
+//       HeadLockedCanvas    … 視界に固定した表示（Main Camera の子。追加モード用）
 //       Targets             … 見どころ（黄色い筒）と鑑賞対象（青い箱）の2つ。
 //                              置く方向は試行ごとに ExperimentFlow が変える（ここでは最初の位置に置くだけ）
 //
@@ -114,6 +115,7 @@ namespace DynamicHighlights.EditorTools
 
             // ⑤ 説明パネルと鑑賞対象
             InstructionPanel panel = CreateInstructionPanel();
+            InstructionPanel headDisplay = CreateHeadLockedDisplay(cameraObject.transform);
             List<TargetObject> targets = CreateTargets(config);
 
             // ⑥ 実験のスクリプト一式を1つの GameObject にまとめて付け、参照をつなぐ
@@ -134,6 +136,12 @@ namespace DynamicHighlights.EditorTools
             flow.logger = logger;
             flow.instructionPanel = panel;
             flow.targets = targets;
+            flow.headDisplay = headDisplay;
+            flow.controllerInput = system.AddComponent<ControllerInput>();
+
+            var measurement = system.AddComponent<StandardOmegaMeasurementMode>();
+            measurement.flow = flow;
+            flow.measurementMode = measurement;
 
             var hud = system.AddComponent<DebugHud>();
             hud.controller = controller;
@@ -324,6 +332,43 @@ namespace DynamicHighlights.EditorTools
             var panel = canvasObject.AddComponent<InstructionPanel>();
             panel.messageText = text;
             panel.panelRoot = panelObject;
+            return panel;
+        }
+
+        /// <summary>
+        /// 視界に固定した表示を作ります。カメラの子にした World Space の Canvas なので、
+        /// 頭を回しても常に視界の正面（少し下）に出ます。追加モード（測定・評価）で使います。
+        /// 中身の仕組みは正面の説明パネル（InstructionPanel）と同じです。
+        /// </summary>
+        private static InstructionPanel CreateHeadLockedDisplay(Transform cameraTransform)
+        {
+            var canvasObject = new GameObject("HeadLockedCanvas");
+            canvasObject.transform.SetParent(cameraTransform, false);
+            var canvas = canvasObject.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.WorldSpace;
+            var rect = canvasObject.GetComponent<RectTransform>();
+            rect.sizeDelta = new Vector2(800f, 420f);
+            rect.localPosition = new Vector3(0f, -0.05f, 1.5f); // 目の前 1.5m、少し下
+            rect.localScale = Vector3.one * 0.0011f;            // 800 × 0.0011 = 0.88m の幅（約 33°）
+
+            var panelObject = new GameObject("Panel", typeof(RectTransform));
+            panelObject.transform.SetParent(canvasObject.transform, false);
+            StretchToParent(panelObject.GetComponent<RectTransform>());
+            panelObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.7f);
+
+            var textObject = new GameObject("Message", typeof(RectTransform));
+            textObject.transform.SetParent(panelObject.transform, false);
+            var textRect = textObject.GetComponent<RectTransform>();
+            StretchToParent(textRect);
+            textRect.offsetMin = new Vector2(24f, 24f);
+            textRect.offsetMax = new Vector2(-24f, -24f);
+            Text text = CreateText(textObject, 36, Color.white);
+            text.text = "";
+
+            var panel = canvasObject.AddComponent<InstructionPanel>();
+            panel.messageText = text;
+            panel.panelRoot = panelObject;
+            panelObject.SetActive(false); // ふだんは隠しておく
             return panel;
         }
 

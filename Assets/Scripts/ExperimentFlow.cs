@@ -33,6 +33,8 @@
 //            1 = 通常（制御なし）、2 = 先行研究、3 = 動的制御（押すたびに影響度 k が次の値になる）
 //
 // 【試行の準備は他のモードでも使う】
+//   Setup 画面から追加モード（標準角速度測定など。Scripts/Modes/）も始められます。モードが動いている間は
+//   実験の操作を受け付けず、実験者パネルはそのモードの画面になります。
 //   PrepareTrialScene() / MeasureGaze() / ResetScene() は、影響度候補値評価モードでも使います
 //   （同じ手順で試行を行うため）。
 //
@@ -76,6 +78,16 @@ namespace DynamicHighlights
         [Tooltip("鑑賞対象のオブジェクトの一覧（見どころ Highlight と、鑑賞対象 Object の2つ）")]
         public List<TargetObject> targets = new List<TargetObject>();
 
+        [Header("■ 追加モード（シーン作成メニューで自動設定されます）")]
+        [Tooltip("視界に固定した表示（カメラの子に置いたパネル）。追加モードで使います。")]
+        public InstructionPanel headDisplay;
+
+        [Tooltip("コントローラーの入力")]
+        public ControllerInput controllerInput;
+
+        [Tooltip("標準角速度測定モード")]
+        public StandardOmegaMeasurementMode measurementMode;
+
         [Header("■ 被験者")]
         [Tooltip("被験者ID（例：P01）。数字の部分でパターンと条件の順番が決まります。")]
         public string participantId = "P01";
@@ -94,6 +106,11 @@ namespace DynamicHighlights
         /// <summary>この被験者の試行の数（練習を含む）</summary>
         public int TrialCount => _trials.Count;
 
+        /// <summary>動いている追加モード（無ければ null）</summary>
+        public ExperimentModeBase ActiveMode => Modes.FirstOrDefault(m => m != null && m.IsActive);
+
+        private IEnumerable<ExperimentModeBase> Modes => new ExperimentModeBase[] { measurementMode };
+
         private List<PlannedTrial> _trials = new List<PlannedTrial>(); // この被験者の試行の一覧
         private int _trialIndex;      // いま何番目の試行か（0 から数える）
         private float _trialTime;     // 試行開始からの経過時間 [秒]
@@ -108,7 +125,8 @@ namespace DynamicHighlights
         {
             // 最初は制御なし。オブジェクトは隠しておく。
             ResetScene();
-            instructionPanel.Show("実験の準備中です。\nしばらくお待ちください。");
+            if (headDisplay != null) headDisplay.Hide();
+            ShowPreparingMessage();
 
             if (config != null && !config.IsValid(out string message))
             {
@@ -129,6 +147,9 @@ namespace DynamicHighlights
             {
                 controller.Recenter();
             }
+
+            // 追加モードが動いている間は、実験の操作は受け付けない（モードが自分で入力を読む）
+            if (ActiveMode != null) return;
 
             switch (CurrentState)
             {
@@ -172,6 +193,12 @@ namespace DynamicHighlights
         // =================================================================
         // 実験の進行
         // =================================================================
+
+        /// <summary>正面の説明パネルに「準備中」を表示します。</summary>
+        public void ShowPreparingMessage()
+        {
+            instructionPanel.Show("実験の準備中です。\nしばらくお待ちください。");
+        }
 
         /// <summary>
         /// 実験を開始します（被験者ID を確定し、試行の一覧を作る）。
@@ -394,6 +421,18 @@ namespace DynamicHighlights
             GUILayout.BeginArea(new Rect(10, 10, 460, Screen.height - 20), GUI.skin.box);
             GUILayout.Label("<b>実験者パネル</b>", new GUIStyle(GUI.skin.label) { richText = true, fontSize = 18 });
 
+            // 追加モードが動いている間は、そのモードの画面を出す
+            ExperimentModeBase active = ActiveMode;
+            if (active != null)
+            {
+                active.DrawPanel();
+                GUILayout.Space(8);
+                if (GUILayout.Button("このモードを終了（Setup に戻る）", GUILayout.Height(32))) active.End();
+                GUILayout.FlexibleSpace();
+                GUILayout.EndArea();
+                return;
+            }
+
             switch (CurrentState)
             {
                 case State.Setup:
@@ -411,7 +450,7 @@ namespace DynamicHighlights
                     if (GUILayout.Button("次の被験者へ（Setup に戻る）", GUILayout.Height(32)))
                     {
                         CurrentState = State.Setup;
-                        instructionPanel.Show("実験の準備中です。\nしばらくお待ちください。");
+                        ShowPreparingMessage();
                     }
                     break;
             }
@@ -447,6 +486,26 @@ namespace DynamicHighlights
                                 string.Join(" → ", conditions.Select(c => ShortCondition(c.Condition, c.Influence))), small);
             }
             if (GUILayout.Button("実験を開始", GUILayout.Height(36))) BeginExperiment();
+
+            // 追加モード（標準角速度の測定など）
+            GUILayout.Space(12);
+            GUILayout.Label("追加モード：");
+            bool anyMode = false;
+            foreach (ExperimentModeBase mode in Modes)
+            {
+                if (mode == null) continue;
+                anyMode = true;
+                if (GUILayout.Button(mode.ModeName + "モードを開始", GUILayout.Height(28)))
+                {
+                    string reason = mode.NotReadyReason;
+                    if (reason == "") mode.Begin();
+                    else _lastSavedMessage = reason;
+                }
+            }
+            if (!anyMode)
+            {
+                GUILayout.Label("追加モードの部品が無いシーンです。「実験シーンを作成」で作り直してください。", small);
+            }
         }
 
         private void DrawTrialPanel()

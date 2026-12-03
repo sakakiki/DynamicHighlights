@@ -15,6 +15,7 @@ MonoBehaviour:
   highlightDirection: 45
   highlightWidth: 20
   bezierLength: 5
+  dynamicModel: 0
   referenceSlope: 0.55
   standardOmega: 60
   slopeLowerLimit: 0.4
@@ -22,6 +23,10 @@ MonoBehaviour:
   - 0.5
   - 1
   - 1.5
+  hyperbolicExperimentInfluences:
+  - 0.4
+  - 0.7
+  - 1
   candidateInfluences:
   - 0.25
   - 0.5
@@ -32,6 +37,16 @@ MonoBehaviour:
   - 1.75
   - 2
   - 2.25
+  hyperbolicCandidateInfluences:
+  - 0.2
+  - 0.3
+  - 0.4
+  - 0.5
+  - 0.6
+  - 0.7
+  - 0.8
+  - 0.9
+  - 1
   candidateRounds: 2
   velocityFrameCount: 5
   beforePatternHighlightAngle: 60

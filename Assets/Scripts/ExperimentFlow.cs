@@ -45,6 +45,7 @@
 
 using System.Collections.Generic;
 using System.Linq;
+using DynamicHighlights.Core;
 using DynamicHighlights.Util;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -319,6 +320,7 @@ namespace DynamicHighlights
             Time.timeScale = 1f; // カメラ挙動チェックのスロー再生が残っていても、本番は必ず等速にする
             controller.PhiOverride = trial.HighlightYaw;
             controller.InfluenceOverride = trial.Influence;
+            controller.ModelOverride = trial.Model; // 動的制御の式（直線型 / 反比例型）
             controller.SetCondition(trial.Condition);
 
             // ② オブジェクトを置いて表示する
@@ -374,6 +376,7 @@ namespace DynamicHighlights
         {
             controller.PhiOverride = null;
             controller.InfluenceOverride = null;
+            controller.ModelOverride = null;
             controller.SetCondition(ViewingCondition.NoControl);
             foreach (TargetObject target in targets) target.SetVisible(false);
         }
@@ -391,7 +394,7 @@ namespace DynamicHighlights
             if (condition == ViewingCondition.DynamicControl)
             {
                 // 押すたびに、本番で使う影響度の一覧の次の値にする
-                float[] values = config.experimentInfluences;
+                float[] values = config.ExperimentInfluencesFor(CurrentTrial.Model);
                 PlannedTrial now = CurrentTrial;
                 int index = now.Condition == ViewingCondition.DynamicControl && now.Influence.HasValue
                     ? System.Array.FindIndex(values, k => Mathf.Approximately(k, now.Influence.Value))
@@ -405,7 +408,7 @@ namespace DynamicHighlights
                 _trials[i].Condition = condition; // PlannedTrial は class なので、直接書き換えられる
                 _trials[i].Influence = influence;
             }
-            Debug.Log($"[ExperimentFlow] セット {setNumber} の残りの試行の条件を {DescribeCondition(condition, influence)} に変更しました。");
+            Debug.Log($"[ExperimentFlow] セット {setNumber} の残りの試行の条件を {DescribeCondition(condition, influence, CurrentTrial.Model)} に変更しました。");
         }
 
         // =================================================================
@@ -480,13 +483,14 @@ namespace DynamicHighlights
 
             // この被験者の順番（パターンごとに、その中の条件の順番）
             ViewingPattern[] patterns = ExperimentPlan.GetPatternOrder(participantId);
-            GUILayout.Label("順番：");
             var small = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true };
+            GUILayout.Label($"動的制御の式：{ExperimentPlan.DescribeModel(config.dynamicModel)}（ExperimentConfig の Dynamic Model で変更）", small);
+            GUILayout.Label("順番：");
             for (int p = 0; p < patterns.Length; p++)
             {
                 ConditionSpec[] conditions = ExperimentPlan.GetConditionOrder(participantId, p, config);
                 GUILayout.Label($"　{p + 1}. {ExperimentPlan.DescribePattern(patterns[p])}：" +
-                                string.Join(" → ", conditions.Select(c => ShortCondition(c.Condition, c.Influence))), small);
+                                string.Join(" → ", conditions.Select(c => ShortCondition(c.Condition, c.Influence, config.dynamicModel))), small);
             }
             if (GUILayout.Button("実験を開始", GUILayout.Height(36))) BeginExperiment();
 
@@ -519,7 +523,7 @@ namespace DynamicHighlights
                 ? $"練習　{trial.TrialInSet}/{trial.TrialsInSet}"
                 : $"セット {trial.SetNumber}/{SetCount}　試行 {trial.TrialInSet}/{trial.TrialsInSet}");
             GUILayout.Label($"パターン：{ExperimentPlan.DescribePattern(trial.Pattern)}");
-            GUILayout.Label($"条件：{DescribeCondition(trial.Condition, trial.Influence)}");
+            GUILayout.Label($"条件：{DescribeCondition(trial.Condition, trial.Influence, trial.Model)}");
             GUILayout.Label($"向き：{ExperimentPlan.DescribeSide(trial.Side)}　見どころ {trial.HighlightYaw:F0}°" +
                             (trial.HasObject ? $"　青い箱 {trial.ObjectYaw:F0}°" : ""));
 
@@ -556,23 +560,25 @@ namespace DynamicHighlights
             }
         }
 
-        /// <summary>条件の日本語名を、影響度 k も付けて返します。</summary>
-        public static string DescribeCondition(ViewingCondition condition, float? influence)
+        /// <summary>条件の日本語名を、式の種類と影響度 k も付けて返します。</summary>
+        public static string DescribeCondition(ViewingCondition condition, float? influence,
+            DynamicModel model = DynamicModel.Linear)
         {
             string name = DescribeCondition(condition);
-            return condition == ViewingCondition.DynamicControl && influence.HasValue
-                ? $"{name} k = {influence.Value:0.###}"
-                : name;
+            if (condition != ViewingCondition.DynamicControl) return name;
+
+            name += $"・{ExperimentPlan.DescribeModel(model)}";
+            return influence.HasValue ? $"{name} k = {influence.Value:0.###}" : name;
         }
 
         /// <summary>条件の短い名前（実験者パネルの一覧用）</summary>
-        private static string ShortCondition(ViewingCondition condition, float? influence)
+        private static string ShortCondition(ViewingCondition condition, float? influence, DynamicModel model)
         {
             switch (condition)
             {
                 case ViewingCondition.NoControl: return "通常";
                 case ViewingCondition.FixedControl: return "先行研究";
-                default: return $"動的 k={influence:0.###}";
+                default: return $"動的({ExperimentPlan.DescribeModel(model)}) k={influence:0.###}";
             }
         }
     }

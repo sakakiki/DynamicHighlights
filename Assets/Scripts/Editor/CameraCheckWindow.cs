@@ -121,7 +121,7 @@ namespace DynamicHighlights.EditorTools
         {
             string device = _headPose != null && _headPose.IsHmdActive ? "HMD" : "マウス模擬";
             string state = _flow != null ? _flow.CurrentState.ToString() : "-";
-            EditorGUILayout.LabelField($"入力：{device}　　実験の状態：{state}　　φ={_controller.CurrentPhi}°  w={config.W}°  s_ref={config.SRef}  s_min={config.SMin}  ω_std={config.OmegaStd}°/s  k={_controller.CurrentInfluence:0.##}");
+            EditorGUILayout.LabelField($"入力：{device}　　実験の状態：{state}　　φ={_controller.CurrentPhi}°  式={ExperimentPlan.DescribeModel(_controller.CurrentModel)}  w={config.W}°  s_ref={config.SRef}  s_min={config.SMin}  ω_std={config.OmegaStd}°/s  k={_controller.CurrentInfluence:0.##}");
 
             if (!config.IsValid(out string message))
             {
@@ -150,8 +150,32 @@ namespace DynamicHighlights.EditorTools
                 ConditionButton("先行研究（制御一定）", ViewingCondition.FixedControl);
                 ConditionButton("動的制御（本研究）", ViewingCondition.DynamicControl);
                 EditorGUILayout.EndHorizontal();
+                DrawModelButtons();
                 DrawInfluenceButtons(config);
             }
+        }
+
+        /// <summary>
+        /// 動的制御の「式」（直線型 / 反比例型）を選ぶボタンを描きます。
+        /// 式を切り替えると k の一覧も変わるので、k は「その式の既定値」に戻します。
+        /// </summary>
+        private void DrawModelButtons()
+        {
+            EditorGUILayout.BeginHorizontal();
+            GUILayout.Label("動的制御の式", GUILayout.Width(90));
+            foreach (DynamicModel model in new[] { DynamicModel.Linear, DynamicModel.Hyperbolic })
+            {
+                bool selected = _controller.CurrentModel == model;
+                Color previous = GUI.backgroundColor;
+                if (selected) GUI.backgroundColor = new Color(0.4f, 0.8f, 1f);
+                if (GUILayout.Button(ExperimentPlan.DescribeModel(model)) && !selected)
+                {
+                    _controller.ModelOverride = model;
+                    _controller.InfluenceOverride = null;
+                }
+                GUI.backgroundColor = previous;
+            }
+            EditorGUILayout.EndHorizontal();
         }
 
         /// <summary>
@@ -161,8 +185,8 @@ namespace DynamicHighlights.EditorTools
         private void DrawInfluenceButtons(ExperimentConfig config)
         {
             var values = new SortedSet<float> { 0f };
-            foreach (float k in config.experimentInfluences) values.Add(k);
-            foreach (float k in config.candidateInfluences) values.Add(k);
+            foreach (float k in config.ExperimentInfluencesFor(_controller.CurrentModel)) values.Add(k);
+            foreach (float k in config.CandidateInfluencesFor(_controller.CurrentModel)) values.Add(k);
 
             EditorGUILayout.LabelField("動的制御の影響度 k（0 = 先行研究と同じ）", EditorStyles.miniLabel);
             EditorGUILayout.BeginHorizontal();

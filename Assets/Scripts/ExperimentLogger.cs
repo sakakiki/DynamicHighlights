@@ -33,6 +33,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using DynamicHighlights.Core;
 using UnityEngine;
 
 namespace DynamicHighlights
@@ -60,6 +61,7 @@ namespace DynamicHighlights
         // 試行の情報（まとめファイルに書くために覚えておく）
         private string _participantId;
         private string _influenceText = ""; // この試行の影響度 k（動的制御以外は空欄）
+        private string _modelText = "";     // この試行の動的制御の式（動的制御以外は空欄）
 
         // 数値を書くときの書式。InvariantCulture を使うと、PC の言語設定に関係なく
         // 小数点が必ず「.」になります（国によっては「,」になってしまい CSV が壊れるため）。
@@ -97,13 +99,14 @@ namespace DynamicHighlights
 
             _participantId = participantId;
             _influenceText = InfluenceText(trial);
+            _modelText = ModelText(trial);
 
             Directory.CreateDirectory(OutputDirectory); // フォルダが無ければ作る
 
             // ファイル名：被験者ID_Sセット番号_Tセット内の試行番号_パターン_向き_条件名_日時_frames.csv
             string label = trial.IsPractice && filePrefix == ""
                 ? "Practice"
-                : ExperimentPlan.ConditionCode(trial.Condition, trial.Influence);
+                : ExperimentPlan.ConditionCode(trial.Condition, trial.Influence, trial.Model);
             string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", Invariant);
             string fileName = $"{filePrefix}{Sanitize(participantId)}_S{trial.SetNumber}_T{trial.TrialInSet}_" +
                               $"{PatternCode(trial.Pattern)}_{ExperimentPlan.SideCode(trial.Side)}_{label}_{timestamp}_frames.csv";
@@ -113,7 +116,7 @@ namespace DynamicHighlights
 
             // 1行目：列の名前（ヘッダー）
             _frameWriter.WriteLine(
-                "frame,trial_time_s,r_deg,v_deg,offset_deg,omega_deg_per_s,s,c,influence_k,pitch_deg,gaze_target");
+                "frame,trial_time_s,r_deg,v_deg,offset_deg,omega_deg_per_s,s,c,influence_k,dynamic_model,pitch_deg,gaze_target");
         }
 
         /// <summary>ファイル名に使う、パターンの短い名前</summary>
@@ -139,7 +142,7 @@ namespace DynamicHighlights
             // string.Format で、値をカンマ区切りの1行にまとめます。{0} {1} … に順番に値が入ります。
             // F3 は「小数点以下3桁」、F4 は「4桁」という書式です。
             _frameWriter.WriteLine(string.Format(Invariant,
-                "{0},{1:F4},{2:F3},{3:F3},{4:F3},{5:F3},{6:F4},{7:F4},{8},{9:F3},{10}",
+                "{0},{1:F4},{2:F3},{3:F3},{4:F3},{5:F3},{6:F4},{7:F4},{8},{9},{10:F3},{11}",
                 Time.frameCount,
                 trialTime,
                 controller.RealYaw,
@@ -149,6 +152,7 @@ namespace DynamicHighlights
                 controller.Slope,
                 controller.ControlStrength,
                 _influenceText,
+                _modelText,
                 controller.Pitch,
                 gazeTargetId));
         }
@@ -183,7 +187,7 @@ namespace DynamicHighlights
                 if (isNewFile)
                 {
                     writer.WriteLine(
-                        "participant,trial,set,trial_in_set,is_practice,pattern,condition,influence_k,side," +
+                        "participant,trial,set,trial_in_set,is_practice,pattern,condition,influence_k,dynamic_model,side," +
                         "highlight_yaw_deg,object_yaw_deg,target_id,is_intended,first_reach_s,dwell_s," +
                         "trial_duration_s,w_deg,s_ref,omega_std_deg_per_s,s_min,N,bezier_L_deg,frames_file");
                 }
@@ -195,8 +199,8 @@ namespace DynamicHighlights
                 {
                     bool isIntended = target.targetId == trial.IntendedTargetId; // この試行で見てもらう対象か
                     writer.WriteLine(string.Format(Invariant,
-                        "{0},{1},{2},{3},{4},{5},{6},{7},{8},{9:F1},{10},{11},{12},{13:F3},{14:F3},{15:F3}," +
-                        "{16},{17},{18},{19},{20},{21},{22}",
+                        "{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10:F1},{11},{12},{13},{14:F3},{15:F3},{16:F3}," +
+                        "{17},{18},{19},{20},{21},{22},{23}",
                         _participantId,
                         trial.Number,
                         trial.SetNumber,
@@ -205,6 +209,7 @@ namespace DynamicHighlights
                         trial.Pattern,
                         trial.Condition,
                         InfluenceText(trial),
+                        ModelText(trial),
                         ExperimentPlan.SideCode(trial.Side),
                         trial.HighlightYaw,
                         objectYaw,
@@ -222,6 +227,12 @@ namespace DynamicHighlights
                         framesFileName));
                 }
             }
+        }
+
+        /// <summary>CSV に書く動的制御の式（動的制御の試行だけ Linear / Hyperbolic、それ以外は空欄）</summary>
+        private static string ModelText(PlannedTrial trial)
+        {
+            return trial.Condition == ViewingCondition.DynamicControl ? trial.Model.ToString() : "";
         }
 
         /// <summary>CSV に書く影響度 k（動的制御の試行だけ値が入り、それ以外は空欄）</summary>

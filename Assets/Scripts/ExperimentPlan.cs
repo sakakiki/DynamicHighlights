@@ -39,6 +39,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using DynamicHighlights.Core;
 using UnityEngine;
 
 namespace DynamicHighlights
@@ -102,6 +103,9 @@ namespace DynamicHighlights
 
         /// <summary>角速度の影響度 k（動的制御のときだけ値がある。null ならそれ以外）</summary>
         public float? Influence;
+
+        /// <summary>動的制御の式（直線型 / 反比例型）。試行を作ったときの設定が入る</summary>
+        public DynamicModel Model;
 
         /// <summary>パターン</summary>
         public ViewingPattern Pattern;
@@ -236,6 +240,7 @@ namespace DynamicHighlights
                 TrialsInSet = trialsInSet,
                 Condition = condition.Condition,
                 Influence = condition.Influence,
+                Model = config.dynamicModel,
                 Pattern = pattern,
                 Side = side,
                 HighlightYaw = side * highlightAngle,
@@ -259,7 +264,7 @@ namespace DynamicHighlights
         public static List<ConditionSpec> ExperimentConditions(ExperimentConfig config)
         {
             var list = new List<ConditionSpec> { new ConditionSpec(ViewingCondition.FixedControl) };
-            foreach (float k in config.experimentInfluences)
+            foreach (float k in config.ActiveExperimentInfluences)
             {
                 list.Add(new ConditionSpec(ViewingCondition.DynamicControl, k));
             }
@@ -377,15 +382,26 @@ namespace DynamicHighlights
             }
         }
 
-        /// <summary>条件の名前を CSV やファイル名用の文字にします（例：Fixed、Dynamic_k0.5）。</summary>
-        public static string ConditionCode(ViewingCondition condition, float? influence)
+        /// <summary>
+        /// 条件の名前を CSV やファイル名用の文字にします（例：Fixed、Dynamic_k0.5、反比例型は Hyperbolic_k0.5）。
+        /// </summary>
+        public static string ConditionCode(ViewingCondition condition, float? influence,
+            DynamicModel model = DynamicModel.Linear)
         {
             switch (condition)
             {
                 case ViewingCondition.NoControl: return "NoControl";
                 case ViewingCondition.FixedControl: return "Fixed";
-                default: return "Dynamic_k" + (influence ?? 0f).ToString("0.###", CultureInfo.InvariantCulture);
+                default:
+                    string name = model == DynamicModel.Hyperbolic ? "Hyperbolic_k" : "Dynamic_k";
+                    return name + (influence ?? 0f).ToString("0.###", CultureInfo.InvariantCulture);
             }
+        }
+
+        /// <summary>動的制御の式の日本語名を返します。</summary>
+        public static string DescribeModel(DynamicModel model)
+        {
+            return model == DynamicModel.Hyperbolic ? "反比例型" : "直線型";
         }
 
         /// <summary>向きの日本語名を返します（+1 → 右、−1 → 左）。</summary>

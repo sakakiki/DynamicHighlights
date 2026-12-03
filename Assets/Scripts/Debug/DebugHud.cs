@@ -85,7 +85,7 @@ namespace DynamicHighlights
             GUILayout.Label($"s = {controller.Slope:F3}   c = {controller.ControlStrength:F2}", style);
             if (controller.condition == ViewingCondition.DynamicControl)
             {
-                GUILayout.Label($"影響度 k = {controller.CurrentInfluence:0.##}   ω_std = {config.OmegaStd:F0}°/s", style);
+                GUILayout.Label($"{ExperimentPlan.DescribeModel(controller.CurrentModel)}   影響度 k = {controller.CurrentInfluence:0.##}   ω_std = {config.OmegaStd:F0}°/s", style);
             }
 
             if (!config.IsValid(out string message))

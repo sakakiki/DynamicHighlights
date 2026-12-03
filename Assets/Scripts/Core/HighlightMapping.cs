@@ -55,6 +55,18 @@ using UnityEngine;
 namespace DynamicHighlights.Core
 {
     /// <summary>
+    /// 動的制御で「角速度 ω から傾き s を決める式」の種類です。
+    /// </summary>
+    public enum DynamicModel
+    {
+        /// <summary>直線型：s = s_ref − k(1 − s_ref)(|ω| − ω_std)/ω_std を [s_min, 1] で打ち切る</summary>
+        Linear = 0,
+
+        /// <summary>反比例型：1 から s_min へなめらかに近づく曲線と、一定値 s_ref を k の割合で混ぜる（0 ≦ k ≦ 1）</summary>
+        Hyperbolic = 1,
+    }
+
+    /// <summary>
     /// 折れ線の「折れ曲がる点」と見どころ範囲内の傾き s をまとめた入れ物（構造体）です。
     /// <para>
     /// 構造体（struct）は、いくつかの値をひとまとめにして持ち運ぶための仕組みです。
@@ -344,6 +356,70 @@ namespace DynamicHighlights.Core
 
             // s は 1（制御なし）を超えず、下限 s_min より小さくならないようにする（頭打ち）
             return Mathf.Clamp(s, lowerLimit, 1f);
+        }
+
+        /// <summary>
+        /// 角速度 ω から傾き s を計算します（反比例型の動的制御）。
+        /// <para>
+        ///   p(x) = k·( ω₀(s₀ − s_s)(s_s − 1) / ( |x|(s₀ − 1) − ω₀(s₀ − s_s) ) + s_s ) + (1 − k)·s₀
+        /// </para>
+        /// <para>
+        /// 式の記号と変数の対応：x = ω（omega）、ω₀ = 標準角速度（standardOmega）、
+        /// s₀ = 基準の傾き（referenceSlope）、s_s = 傾きの最小値（lowerLimit）、k = 制御の影響度（influence）。
+        /// </para>
+        /// <para>
+        /// 括弧の中の曲線 f(x) は、x = 0 で 1（制御なし）、x = ω₀ で s₀、x → ∞ で s_s に近づく、
+        /// なめらかな反比例の形です。p(x) は、この曲線と一定値 s₀ を k : (1 − k) の割合で混ぜたものです。<br/>
+        /// ・|ω| = ω₀ … k がいくつでも s = s₀（元研究と同じ）<br/>
+        /// ・k = 0    … どの ω でも s = s₀（元研究と完全に一致）<br/>
+        /// ・ω = 0    … s = s₀ + k(1 − s₀)（k = 1 のときだけ制御なし）<br/>
+        /// ・ω → ∞    … s = s₀ − k(s₀ − s_s)（k = 1 でも s_s には「近づくだけ」で届かない）
+        /// </para>
+        /// <para>
+        /// 直線型（SlopeFromOmega）と違い、0 ≦ k ≦ 1 なら計算結果は必ず [s_s, 1] に収まるので、
+        /// 途中で打ち切る（頭打ちにする）必要がありません。k は 0〜1 の範囲で使います。
+        /// 分母は s₀ ＜ 1、s_s ＜ s₀、ω₀ ＞ 0 なら必ず負になるので、0 で割ることはありません。
+        /// </para>
+        /// <para>
+        /// 例（s₀ = 0.55、ω₀ = 60、s_s = 0.40、k = 1）：
+        ///   ω=0 → 1.0、ω=30 → 0.64、ω=60 → 0.55、ω=120 → 0.486、ω=300 → 0.438
+        /// </para>
+        /// </summary>
+        /// <param name="omega">角速度 ω [度/秒]（符号はどちらでもよい。内部で絶対値を使う）</param>
+        /// <param name="standardOmega">標準角速度 ω₀ [度/秒]</param>
+        /// <param name="referenceSlope">基準の傾き s₀（元研究の s）</param>
+        /// <param name="influence">制御の影響度 k（0〜1。範囲外は 0〜1 に直して使う）</param>
+        /// <param name="lowerLimit">傾きの最小値 s_s</param>
+        public static float SlopeFromOmegaHyperbolic(float omega, float standardOmega, float referenceSlope,
+            float influence, float lowerLimit)
+        {
+            // 式が成り立たない設定（ω₀ ≦ 0、s₀ ≧ 1、s_s ≧ s₀）のときは、基準の傾きをそのまま使う
+            // （s_s = s₀ だと ω = 0 で「0 ÷ 0」になってしまう）
+            float gap = referenceSlope - lowerLimit; // s₀ − s_s
+            if (standardOmega <= 0f || referenceSlope >= 1f || gap <= Epsilon) return referenceSlope;
+
+            // k が 1 を超えると s が 1 より大きくなったり s_s より小さくなったりするので、0〜1 に収める
+            float k = Mathf.Clamp01(influence);
+            float x = Mathf.Abs(omega);
+
+            // 曲線 f(x) = ω₀(s₀ − s_s)(s_s − 1) / ( x(s₀ − 1) − ω₀(s₀ − s_s) ) + s_s
+            float curve = standardOmega * gap * (lowerLimit - 1f)
+                          / (x * (referenceSlope - 1f) - standardOmega * gap)
+                          + lowerLimit;
+
+            // p(x) = k·f(x) + (1 − k)·s₀
+            return k * curve + (1f - k) * referenceSlope;
+        }
+
+        /// <summary>
+        /// 指定した式（直線型 / 反比例型）で、角速度 ω から傾き s を計算します。引数の意味は2つの式で共通です。
+        /// </summary>
+        public static float DynamicSlope(DynamicModel model, float omega, float standardOmega, float referenceSlope,
+            float influence, float lowerLimit)
+        {
+            return model == DynamicModel.Hyperbolic
+                ? SlopeFromOmegaHyperbolic(omega, standardOmega, referenceSlope, influence, lowerLimit)
+                : SlopeFromOmega(omega, standardOmega, referenceSlope, influence, lowerLimit);
         }
 
         /// <summary>

@@ -11,8 +11,9 @@
 //   （グラフの描き方は Docs/使い方ガイド.md を参照）
 //
 // 【出力される列】
+//   dynamic_model   … 動的制御の式（Linear = 直線型、Hyperbolic = 反比例型）。両方の式を出力します
 //   omega_deg_per_s … 角速度 ω [度/秒]
-//   influence_k     … 角速度の影響度 k（本番で使う一覧と、k = 0（先行研究と同じ）を出力）
+//   influence_k     … 角速度の影響度 k（その式の本番の一覧と、k = 0（先行研究と同じ）を出力）
 //   s               … その ω と k のときの傾き s
 //   c               … 制御強度 c = (1 − s)/(1 − s_ref)
 //   r_deg           … 実視線方向 r [度]
@@ -61,29 +62,34 @@ namespace DynamicHighlights.EditorTools
             string path = Path.Combine(folder, fileName);
 
             // ③ 表を作る
-            //    k：0（先行研究と同じ）と、本番で使う影響度の一覧
-            //    ω：0 から ω_std の 2 倍まで、ω_std の 1/12 刻み（ω_std=60 なら 5°/s 刻み）
+            //    式：直線型と反比例型の両方
+            //    k：0（先行研究と同じ）と、その式の本番で使う影響度の一覧
+            //    ω：0 から ω_std の 5 倍まで、ω_std の 1/12 刻み（ω_std=60 なら 5°/s 刻みで 300°/s まで）
+            //       （反比例型は速い側でもゆっくり変化し続けるので、広めに出します）
             //    r：見どころ側の 0〜90°（φ が負なら −90〜0°）を 1° 刻み（反対側は制御なしで v = r なので出さない）
             var builder = new StringBuilder();
-            builder.AppendLine("influence_k,omega_deg_per_s,s,c,r_deg,v_deg");
+            builder.AppendLine("dynamic_model,influence_k,omega_deg_per_s,s,c,r_deg,v_deg");
 
-            var influences = new System.Collections.Generic.List<float> { 0f };
-            influences.AddRange(config.experimentInfluences);
             float omegaStep = config.OmegaStd / 12f;
             int rStart = config.Phi >= 0f ? 0 : -90;
             int rEnd = config.Phi >= 0f ? 90 : 0;
-            foreach (float k in influences)
+            foreach (DynamicModel model in new[] { DynamicModel.Linear, DynamicModel.Hyperbolic })
             {
-                for (int i = 0; i <= 24; i++)
+                var influences = new System.Collections.Generic.List<float> { 0f };
+                influences.AddRange(config.ExperimentInfluencesFor(model));
+                foreach (float k in influences)
                 {
-                    float omega = i * omegaStep;
-                    float s = HighlightMapping.SlopeFromOmega(omega, config.OmegaStd, config.SRef, k, config.SMin);
-                    float c = HighlightMapping.ControlStrength(s, config.SRef);
-                    for (int r = rStart; r <= rEnd; r++)
+                    for (int i = 0; i <= 60; i++)
                     {
-                        float v = HighlightMapping.MapAbsolute(r, config.Phi, config.W, s, config.L);
-                        builder.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                            "{0},{1:F2},{2:F4},{3:F4},{4},{5:F4}", k, omega, s, c, r, v));
+                        float omega = i * omegaStep;
+                        float s = HighlightMapping.DynamicSlope(model, omega, config.OmegaStd, config.SRef, k, config.SMin);
+                        float c = HighlightMapping.ControlStrength(s, config.SRef);
+                        for (int r = rStart; r <= rEnd; r++)
+                        {
+                            float v = HighlightMapping.MapAbsolute(r, config.Phi, config.W, s, config.L);
+                            builder.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                                "{0},{1},{2:F2},{3:F4},{4:F4},{5},{6:F4}", model, k, omega, s, c, r, v));
+                        }
                     }
                 }
             }

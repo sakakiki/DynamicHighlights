@@ -34,7 +34,9 @@ namespace DynamicHighlights.EditorTools
         private const float BaselineScore = 5f;
         private const float MaxScore = 10f;
 
-        private List<ScoreSummary> _summaries = new List<ScoreSummary>();
+        private List<ScoreSummary> _allSummaries = new List<ScoreSummary>(); // すべての式の集計
+        private List<ScoreSummary> _summaries = new List<ScoreSummary>();    // いま表示している式の集計
+        private DynamicModel _shownModel = DynamicModel.Linear;
         private int _fileCount;
         private string _summaryPath = "";
         private Vector2 _scroll;
@@ -53,7 +55,7 @@ namespace DynamicHighlights.EditorTools
         /// <summary>採点ファイルを読み込んで集計し、Candidate_summary.csv を書き出します。</summary>
         private void Aggregate()
         {
-            var scores = new List<(float, float)>();
+            var scores = new List<(DynamicModel, float, float)>();
             _fileCount = 0;
             if (Directory.Exists(DataFolder))
             {
@@ -65,14 +67,24 @@ namespace DynamicHighlights.EditorTools
                 }
             }
 
-            _summaries = CandidateScores.Summarize(scores);
+            _allSummaries = CandidateScores.Summarize(scores);
             _summaryPath = "";
-            if (_summaries.Count > 0)
+            if (_allSummaries.Count > 0)
             {
                 _summaryPath = Path.Combine(DataFolder, SummaryFileName);
-                File.WriteAllLines(_summaryPath, CandidateScores.ToCsvLines(_summaries), new UTF8Encoding(true));
+                File.WriteAllLines(_summaryPath, CandidateScores.ToCsvLines(_allSummaries), new UTF8Encoding(true));
+                // 選んでいる式のデータが無ければ、データがある式に切り替える
+                if (_allSummaries.All(s => s.Model != _shownModel)) _shownModel = _allSummaries[0].Model;
             }
+            SelectModel(_shownModel);
             Repaint();
+        }
+
+        /// <summary>表示する式を切り替えます（同じ k でも式が違えば別の集計なので、混ぜて描きません）。</summary>
+        private void SelectModel(DynamicModel model)
+        {
+            _shownModel = model;
+            _summaries = _allSummaries.Where(s => s.Model == model).ToList();
         }
 
         private void OnGUI()
@@ -80,7 +92,7 @@ namespace DynamicHighlights.EditorTools
             if (GUILayout.Button("もう一度集計する", GUILayout.Height(26))) Aggregate();
             EditorGUILayout.LabelField($"読み込んだ採点ファイル：{_fileCount} 個（{DataFolder}）", EditorStyles.wordWrappedMiniLabel);
 
-            if (_summaries.Count == 0)
+            if (_allSummaries.Count == 0)
             {
                 EditorGUILayout.HelpBox("採点データがありません。影響度候補値評価モードで採点してから集計してください。", MessageType.Info);
                 return;
@@ -88,6 +100,19 @@ namespace DynamicHighlights.EditorTools
 
             EditorGUILayout.LabelField($"集計結果の保存先：{_summaryPath}", EditorStyles.wordWrappedMiniLabel);
             if (GUILayout.Button("フォルダを開く", GUILayout.Width(120))) EditorUtility.RevealInFinder(_summaryPath);
+
+            // 式の選択（直線型と反比例型の両方の採点があるときは、ボタンで切り替える）
+            DynamicModel[] models = _allSummaries.Select(s => s.Model).Distinct().ToArray();
+            if (models.Length > 1)
+            {
+                int current = System.Array.IndexOf(models, _shownModel);
+                int selected = GUILayout.Toolbar(current, models.Select(ExperimentPlan.DescribeModel).ToArray());
+                if (selected != current) SelectModel(models[selected]);
+            }
+            else
+            {
+                EditorGUILayout.LabelField($"式：{ExperimentPlan.DescribeModel(_shownModel)}", EditorStyles.boldLabel);
+            }
 
             // ① 棒グラフ
             Rect rect = GUILayoutUtility.GetRect(position.width - 20f, 260f);

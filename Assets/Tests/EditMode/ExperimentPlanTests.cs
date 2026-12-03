@@ -22,6 +22,7 @@
 
 using System.Collections.Generic;
 using System.Linq;
+using DynamicHighlights.Core;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -80,6 +81,10 @@ namespace DynamicHighlights.Tests
             Assert.AreEqual("Fixed", ExperimentPlan.ConditionCode(ViewingCondition.FixedControl, null));
             Assert.AreEqual("Dynamic_k0.5", ExperimentPlan.ConditionCode(ViewingCondition.DynamicControl, 0.5f));
             Assert.AreEqual("NoControl", ExperimentPlan.ConditionCode(ViewingCondition.NoControl, null));
+            Assert.AreEqual("Hyperbolic_k0.7",
+                ExperimentPlan.ConditionCode(ViewingCondition.DynamicControl, 0.7f, DynamicModel.Hyperbolic));
+            Assert.AreEqual("Fixed",
+                ExperimentPlan.ConditionCode(ViewingCondition.FixedControl, null, DynamicModel.Hyperbolic));
         }
     }
 
@@ -255,6 +260,33 @@ namespace DynamicHighlights.Tests
         public void 初期値の設定は正しい()
         {
             Assert.IsTrue(_config.IsValid(out string message), message);
+        }
+
+        [Test]
+        public void 反比例型を選ぶと条件の影響度は反比例型の一覧になる()
+        {
+            _config.dynamicModel = DynamicModel.Hyperbolic;
+            Assert.IsTrue(_config.IsValid(out string message), message);
+
+            float[] influences = ExperimentPlan.ExperimentConditions(_config)
+                .Where(c => c.Condition == ViewingCondition.DynamicControl)
+                .Select(c => c.Influence.Value).ToArray();
+            CollectionAssert.AreEqual(_config.hyperbolicExperimentInfluences, influences);
+
+            // 本番の試行には、使う式が記録される
+            Assert.IsTrue(ExperimentPlan.Build("P01", _config).All(t => t.Model == DynamicModel.Hyperbolic));
+        }
+
+        [Test]
+        public void 反比例型のおかしな設定を見つけられる()
+        {
+            _config.dynamicModel = DynamicModel.Hyperbolic;
+            _config.hyperbolicExperimentInfluences = new[] { 1.5f };
+            Assert.IsFalse(_config.IsValid(out _), "反比例型の影響度は 1 まで");
+
+            _config.hyperbolicExperimentInfluences = new[] { 1f };
+            _config.slopeLowerLimit = _config.referenceSlope;
+            Assert.IsFalse(_config.IsValid(out _), "反比例型は下限が基準より小さい必要がある");
         }
 
         [Test]

@@ -6,6 +6,8 @@
 //   10点満点で採点してもらい、本番で使う k を絞り込むために使います。
 //
 // 【流れ】
+//   評価する式（直線型 / 反比例型）は、開始時の設定（dynamicModel）で決まり、候補もその式の一覧を使います。
+//
 //   ① 基準 … 制御なしで6試行（3パターン × 左右1回）。「これを 5 点とします」と伝える。採点はしない。
 //   ② 候補 … 候補の k を、1周の中で重ならないようにシャッフルした順番で、動的制御で6試行ずつ。
 //   ③ 採点 … 6試行が終わるたびに、視界の中の画面で「見やすさ」を 0〜10 点で採点する。
@@ -78,7 +80,9 @@ namespace DynamicHighlights
         private float _scoringStartTime;
         private string _setStartedAt = "";
         private string _evaluatorId = "";
-        private readonly List<(float influence, float score)> _scores = new List<(float, float)>(); // この回の採点
+        private DynamicModel _model;   // この回で評価する動的制御の式（開始時の設定）
+        private readonly List<(DynamicModel model, float influence, float score)> _scores =
+            new List<(DynamicModel, float, float)>(); // この回の採点
 
         private EvaluationSet CurrentSet => _sets[_setIndex];
         private PlannedTrial CurrentTrial => CurrentSet.Trials[_trialIndex];
@@ -103,6 +107,7 @@ namespace DynamicHighlights
 
             ExperimentConfig config = flow.config;
             _evaluatorId = flow.participantId;
+            _model = config.dynamicModel;
             _scores.Clear();
 
             // ① 順番を作る（最初に基準、その後に候補）
@@ -117,7 +122,7 @@ namespace DynamicHighlights
                 },
             };
             foreach (CandidateItem item in CandidateEvaluationPlan.BuildOrder(
-                         _evaluatorId, config.candidateInfluences, config.candidateRounds))
+                         _evaluatorId, config.ActiveCandidateInfluences, config.candidateRounds))
             {
                 _sets.Add(new EvaluationSet
                 {
@@ -305,7 +310,7 @@ namespace DynamicHighlights
                 item.Order.ToString(CultureInfo.InvariantCulture),
                 item.Influence.ToString("0.###", CultureInfo.InvariantCulture),
                 _score);
-            _scores.Add((item.Influence, _score));
+            _scores.Add((_model, item.Influence, _score));
 
             flow.headDisplay.Hide();
             NextSet("採点を記録しました。\n\n");
@@ -334,7 +339,7 @@ namespace DynamicHighlights
         private void AppendScoreRow(string round, string order, string influence, int score)
         {
             string line = string.Join(",", SanitizeId(_evaluatorId), round, order, influence,
-                score.ToString(CultureInfo.InvariantCulture), _setStartedAt, Now());
+                score.ToString(CultureInfo.InvariantCulture), _setStartedAt, Now(), _model.ToString());
             File.AppendAllText(ScoreFilePath, line + "\n", new UTF8Encoding(false));
         }
 
@@ -358,7 +363,7 @@ namespace DynamicHighlights
         public override void DrawPanel()
         {
             var small = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true };
-            GUILayout.Label($"影響度候補値評価モード　評価者：{_evaluatorId}");
+            GUILayout.Label($"影響度候補値評価モード　評価者：{_evaluatorId}　式：{ExperimentPlan.DescribeModel(_model)}");
 
             if (CurrentPhase == Phase.Finished)
             {

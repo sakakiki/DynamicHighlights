@@ -314,11 +314,108 @@ namespace DynamicHighlights.Tests
             Assert.AreEqual(20f, HighlightMapping.PitchOf(rotation), 0.01f);
         }
 
+        // ---------------- 反比例型の動的制御（DynamicModel.Hyperbolic） ----------------
+
+        [Test]
+        public void 反比例型_影響度が0ならどの角速度でも先行研究と同じ()
+        {
+            foreach (float omega in new[] { 0f, 10f, OmegaStd, 200f, 1000f })
+            {
+                Assert.AreEqual(S0, Hyper(omega, 0f), Tolerance, $"ω = {omega}");
+            }
+        }
+
+        [Test]
+        public void 反比例型_標準角速度なら影響度によらず先行研究と同じ()
+        {
+            foreach (float k in new[] { 0.2f, 0.5f, 1f })
+            {
+                Assert.AreEqual(S0, Hyper(OmegaStd, k), Tolerance, $"k = {k}");
+            }
+        }
+
+        [Test]
+        public void 反比例型_式どおりの値になる()
+        {
+            // 止まっているときは s_ref + k(1 − s_ref)。k = 1 のときだけ制御オフ（s = 1）
+            Assert.AreEqual(1f, Hyper(0f, 1f), Tolerance);
+            Assert.AreEqual(0.775f, Hyper(0f, 0.5f), Tolerance);
+            // k = 1、s_ref = 0.55、s_min = 0.4、ω_std = 60 のときの値（式を手計算したもの）
+            Assert.AreEqual(0.64f, Hyper(30f, 1f), Tolerance);
+            Assert.AreEqual(0.4857f, Hyper(120f, 1f), Tolerance);
+            Assert.AreEqual(0.4375f, Hyper(300f, 1f), Tolerance);
+            // k は「反比例の曲線」と「先行研究の値」を混ぜる割合
+            Assert.AreEqual((0.4857f + S0) / 2f, Hyper(120f, 0.5f), Tolerance);
+        }
+
+        [Test]
+        public void 反比例型_速いほど傾きが小さくなり下限と1の間に収まる()
+        {
+            foreach (float k in new[] { 0.2f, 0.5f, 1f })
+            {
+                float previous = Hyper(0f, k);
+                for (float omega = 5f; omega <= 1000f; omega += 5f)
+                {
+                    float s = Hyper(omega, k);
+                    Assert.Less(s, previous, $"k = {k}, ω = {omega}");
+                    Assert.Greater(s, SMin, "下限は下回らない");
+                    Assert.LessOrEqual(s, 1f);
+                    previous = s;
+                }
+            }
+        }
+
+        [Test]
+        public void 反比例型_非常に速いと下限に近づくが届かない()
+        {
+            float s = Hyper(10000f, 1f);
+            Assert.Greater(s, SMin);
+            Assert.Less(s, SMin + 0.01f);
+        }
+
+        [Test]
+        public void 反比例型_影響度は0から1の範囲に丸められる()
+        {
+            // 1 を超える k では傾きが 1 を超えたり下限を割ったりするので、1 として扱う
+            Assert.AreEqual(Hyper(0f, 1f), Hyper(0f, 1.5f), Tolerance);
+            Assert.AreEqual(Hyper(300f, 1f), Hyper(300f, 3f), Tolerance);
+            Assert.AreEqual(S0, Hyper(0f, -1f), Tolerance);
+        }
+
+        [Test]
+        public void 反比例型_下限と基準が同じなら基準のまま()
+        {
+            // そのまま計算すると ω = 0 で 0 ÷ 0 になる組み合わせ
+            Assert.AreEqual(S0, HighlightMapping.SlopeFromOmegaHyperbolic(0f, OmegaStd, S0, 1f, S0), Tolerance);
+            Assert.AreEqual(S0, HighlightMapping.SlopeFromOmegaHyperbolic(100f, OmegaStd, S0, 1f, S0), Tolerance);
+        }
+
+        [Test]
+        public void 反比例型_左回り負の角速度でも絶対値で計算する()
+        {
+            Assert.AreEqual(Hyper(120f, 1f), Hyper(-120f, 1f), Tolerance);
+        }
+
+        [Test]
+        public void 式の種類を指定して傾きを計算できる()
+        {
+            Assert.AreEqual(Slope(30f, 1f),
+                HighlightMapping.DynamicSlope(DynamicModel.Linear, 30f, OmegaStd, S0, 1f, SMin), Tolerance);
+            Assert.AreEqual(Hyper(30f, 1f),
+                HighlightMapping.DynamicSlope(DynamicModel.Hyperbolic, 30f, OmegaStd, S0, 1f, SMin), Tolerance);
+        }
+
         // テストを短く書くための補助関数
         // 動的制御の傾き s（標準角速度・基準の傾き・下限はテスト用の値）
         private static float Slope(float omega, float k)
         {
             return HighlightMapping.SlopeFromOmega(omega, OmegaStd, S0, k, SMin);
+        }
+
+        // 反比例型の傾き s（標準角速度・基準の傾き・下限はテスト用の値）
+        private static float Hyper(float omega, float k)
+        {
+            return HighlightMapping.SlopeFromOmegaHyperbolic(omega, OmegaStd, S0, k, SMin);
         }
 
         // 滑らかな制御関数（元研究の最終形：φ = 45, w = 20, s = 0.55, L = 5）

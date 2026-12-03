@@ -144,6 +144,7 @@ namespace DynamicHighlights.Tests
 
             Assert.IsTrue(File.Exists(framesFile), "フレームログが保存されている");
             StringAssert.Contains("influence_k", File.ReadAllLines(framesFile)[0], "影響度の列がある");
+            StringAssert.Contains("dynamic_model", File.ReadAllLines(framesFile)[0], "式の列がある");
             Assert.Greater(File.ReadAllLines(framesFile).Length, 5, "フレームログに行がある");
 
             string summary = Path.Combine(folder, "P99_summary.csv");
@@ -152,6 +153,7 @@ namespace DynamicHighlights.Tests
             Assert.AreEqual(2, lines.Length, "ヘッダー + 表示していたオブジェクト（見どころ）の1行");
             StringAssert.Contains("pattern", lines[0], "パターンの列がある");
             StringAssert.Contains("influence_k", lines[0], "影響度の列がある");
+            StringAssert.Contains("dynamic_model", lines[0], "式の列がある");
             Assert.IsFalse(lines[0].Contains("label"), "読み上げの列は無い");
             StringAssert.Contains(",Highlight,1,", lines[1], "見どころの行で、見てもらう対象（is_intended = 1）になっている");
 

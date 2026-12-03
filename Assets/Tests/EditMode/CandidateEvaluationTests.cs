@@ -9,6 +9,7 @@
 //   ・周の境目で同じ候補が続かない
 //   ・同じ評価者ID なら同じ順番になる
 //   ・基準の行や見出し行を除いて、影響度ごとの回数・平均・標準偏差が計算できる
+//   ・動的制御の式（直線型 / 反比例型）が違えば、別々に集計する
 // =====================================================================
 
 using System.Collections.Generic;
@@ -79,7 +80,28 @@ namespace DynamicHighlights.Tests
             Assert.AreEqual(0f, summaries[1].StandardDeviation, 1e-4f, "1回だけなら 0");
 
             List<string> csv = CandidateScores.ToCsvLines(summaries);
-            Assert.AreEqual("0.5,2,7.000,1.414,6,8", csv[1]);
+            Assert.AreEqual("Linear,0.5,2,7.000,1.414,6,8", csv[1], "式の列が無い行は直線型とみなす");
+        }
+
+        [Test]
+        public void 式が違えば同じ影響度でも別々に集計する()
+        {
+            var lines = new[]
+            {
+                CandidateScores.Header,
+                "P01,0,0,none,5,t,t,Hyperbolic",
+                "P01,1,1,0.5,9,t,t,Hyperbolic",
+                "P02,1,1,0.5,3,t,t,Linear",
+                "P03,1,1,0.5,7,t,t,Hyperbolic",
+            };
+            List<ScoreSummary> summaries = CandidateScores.Summarize(CandidateScores.ParseLines(lines));
+
+            Assert.AreEqual(2, summaries.Count);
+            Assert.AreEqual(DynamicModel.Linear, summaries[0].Model);
+            Assert.AreEqual(3f, summaries[0].Mean, 1e-4f);
+            Assert.AreEqual(DynamicModel.Hyperbolic, summaries[1].Model);
+            Assert.AreEqual(2, summaries[1].Count);
+            Assert.AreEqual(8f, summaries[1].Mean, 1e-4f);
         }
     }
 }

@@ -135,7 +135,7 @@ namespace DynamicHighlights
                 new MotionPattern
                 {
                     Name = "速く往復",
-                    Description = "150°/秒 で 0°→90°→0° を往復します。標準角速度 ω_std より速いので、動的制御では元研究より強い制御（s が s_ref より小さい。下限 s_min で頭打ち）になることを確認します。影響度 k = 0 なら制御一定と同じです。",
+                    Description = "150°/秒 で 0°→90°→0° を往復します。標準角速度 ω_std より速いので、動的制御では元研究より強い制御（s が s_ref より小さい。直線型は下限 s_min で頭打ち、反比例型は s_min へ少しずつ近づく）になることを確認します。影響度 k = 0 なら制御一定と同じです。",
                     Steps = new[]
                     {
                         new MotionStep(90f, 150f, 1f, "右へ速く回す（150°/秒）"),

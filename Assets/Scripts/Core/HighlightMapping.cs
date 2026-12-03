@@ -70,6 +70,18 @@ namespace DynamicHighlights.Core
     }
 
     /// <summary>
+    /// 見どころ範囲の幅を、どちらの視線方向で固定するかです。違いが出るのは、傾き s が変わる動的制御だけです。
+    /// </summary>
+    public enum WidthReference
+    {
+        /// <summary>仮想視線方向 v 上の幅を w に固定する（元研究と同じ）。実視線方向の幅 w/s は s で変わる</summary>
+        Virtual = 0,
+
+        /// <summary>実視線方向 r 上の幅を w/s_ref に固定する。仮想視線方向の幅 w·s/s_ref は s で変わる</summary>
+        Real = 1,
+    }
+
+    /// <summary>
     /// 折れ線の「折れ曲がる点」と見どころ範囲内の傾き s をまとめた入れ物（構造体）です。
     /// <para>
     /// 構造体（struct）は、いくつかの値をひとまとめにして持ち運ぶための仕組みです。
@@ -315,6 +327,38 @@ namespace DynamicHighlights.Core
         {
             float u = 1f - t;
             return u * u * u * p0 + 3f * u * u * t * p1 + 3f * u * t * t * p2 + t * t * t * p3;
+        }
+
+        // -----------------------------------------------------------------
+        // ■ 見どころ範囲の幅を v と r のどちらで固定するか
+        // -----------------------------------------------------------------
+        //
+        // 元研究は「仮想視線方向 v 上の幅 w」を固定し、実視線方向の幅は w/s です（s が小さいほど広い）。
+        // 「r で固定」するモードでは、実視線方向の幅を w/s_ref（s_ref = 0.55、w = 20 なら約 36.4°）に固定します。
+        // こうすると、s = s_ref（先行研究の条件、k = 0、ω = ω_std）のときは元研究と完全に同じ形になります。
+        //
+        //   実視線方向の幅 = w/s_ref（固定） → 仮想視線方向の幅 = 傾き × 実視線方向の幅 = w·s/s_ref
+        //
+        // つまり「r で固定」は「v 上の幅に w·s/s_ref を使う」のと同じ形になるので、
+        // 端点やベジェ曲線の計算は、この幅を MapAbsolute などに渡すだけで済みます。
+
+        /// <summary>「r で固定」するときの、実視線方向上の幅 w/s_ref [度]</summary>
+        public static float RealWidth(float width, float referenceSlope)
+        {
+            return referenceSlope > Epsilon ? width / referenceSlope : width;
+        }
+
+        /// <summary>
+        /// 傾き s のときに、計算に使う「仮想視線方向上の幅」[度] を返します。
+        /// </summary>
+        /// <param name="reference">幅を v と r のどちらで固定するか</param>
+        /// <param name="width">見どころ範囲 w [度]（s = s_ref のときの v 上の幅）</param>
+        /// <param name="referenceSlope">基準の傾き s_ref</param>
+        /// <param name="s">いまの傾き s</param>
+        public static float EffectiveWidth(WidthReference reference, float width, float referenceSlope, float s)
+        {
+            if (reference != WidthReference.Real) return width;
+            return RealWidth(width, referenceSlope) * Mathf.Clamp01(s);
         }
 
         // -----------------------------------------------------------------

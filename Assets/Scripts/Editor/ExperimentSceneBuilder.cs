@@ -143,6 +143,10 @@ namespace DynamicHighlights.EditorTools
             candidate.flow = flow;
             flow.candidateMode = candidate;
 
+            var comparison = system.AddComponent<ModelComparisonMode>();
+            comparison.flow = flow;
+            flow.comparisonMode = comparison;
+
             var measurement = system.AddComponent<StandardOmegaMeasurementMode>();
             measurement.flow = flow;
             flow.measurementMode = measurement;

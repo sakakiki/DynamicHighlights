@@ -12,6 +12,7 @@
 //
 // 【出力される列】
 //   dynamic_model   … 動的制御の式（Linear = 直線型、Hyperbolic = 反比例型、Quadratic = 2次型）。すべての式を出力します
+//   width_reference … 幅の固定のしかた（Virtual = v で固定、Real = r で固定）。設定ファイルの値を使います
 //   omega_deg_per_s … 角速度 ω [度/秒]
 //   influence_k     … 角速度の影響度 k（その式の本番の一覧と、k = 0（先行研究と同じ）を出力）
 //   s               … その ω と k のときの傾き s
@@ -58,7 +59,8 @@ namespace DynamicHighlights.EditorTools
             string folder = Path.Combine(projectFolder, "ExperimentData");
             Directory.CreateDirectory(folder);
             string fileName = string.Format(CultureInfo.InvariantCulture,
-                "mapping_grid_phi{0}_w{1}_sref{2}_L{3}_omegastd{4}.csv", config.Phi, config.W, config.SRef, config.L, config.OmegaStd);
+                "mapping_grid_phi{0}_w{1}_sref{2}_L{3}_omegastd{4}_{5}.csv", config.Phi, config.W, config.SRef, config.L, config.OmegaStd,
+                config.widthReference == WidthReference.Real ? "rfixed" : "vfixed");
             string path = Path.Combine(folder, fileName);
 
             // ③ 表を作る
@@ -68,7 +70,7 @@ namespace DynamicHighlights.EditorTools
             //       （反比例型は速い側でもゆっくり変化し続けるので、広めに出します）
             //    r：見どころ側の 0〜90°（φ が負なら −90〜0°）を 1° 刻み（反対側は制御なしで v = r なので出さない）
             var builder = new StringBuilder();
-            builder.AppendLine("dynamic_model,influence_k,omega_deg_per_s,s,c,r_deg,v_deg");
+            builder.AppendLine("dynamic_model,width_reference,influence_k,omega_deg_per_s,s,c,r_deg,v_deg");
 
             float omegaStep = config.OmegaStd / 12f;
             int rStart = config.Phi >= 0f ? 0 : -90;
@@ -84,11 +86,12 @@ namespace DynamicHighlights.EditorTools
                         float omega = i * omegaStep;
                         float s = HighlightMapping.DynamicSlope(model, omega, config.OmegaStd, config.SRef, k, config.SMin);
                         float c = HighlightMapping.ControlStrength(s, config.SRef);
+                        float width = HighlightMapping.EffectiveWidth(config.widthReference, config.W, config.SRef, s);
                         for (int r = rStart; r <= rEnd; r++)
                         {
-                            float v = HighlightMapping.MapAbsolute(r, config.Phi, config.W, s, config.L);
+                            float v = HighlightMapping.MapAbsolute(r, config.Phi, width, s, config.L);
                             builder.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                                "{0},{1},{2:F2},{3:F4},{4:F4},{5},{6:F4}", model, k, omega, s, c, r, v));
+                                "{0},{1},{2},{3:F2},{4:F4},{5:F4},{6},{7:F4}", model, config.widthReference, k, omega, s, c, r, v));
                         }
                     }
                 }

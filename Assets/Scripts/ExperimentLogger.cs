@@ -62,6 +62,7 @@ namespace DynamicHighlights
         private string _participantId;
         private string _influenceText = ""; // この試行の影響度 k（動的制御以外は空欄）
         private string _modelText = "";     // この試行の動的制御の式（動的制御以外は空欄）
+        private string _widthText = "";     // この試行の幅の固定のしかた（動的制御以外は空欄）
 
         // 数値を書くときの書式。InvariantCulture を使うと、PC の言語設定に関係なく
         // 小数点が必ず「.」になります（国によっては「,」になってしまい CSV が壊れるため）。
@@ -100,6 +101,7 @@ namespace DynamicHighlights
             _participantId = participantId;
             _influenceText = InfluenceText(trial);
             _modelText = ModelText(trial);
+            _widthText = WidthText(trial);
 
             Directory.CreateDirectory(OutputDirectory); // フォルダが無ければ作る
 
@@ -116,7 +118,7 @@ namespace DynamicHighlights
 
             // 1行目：列の名前（ヘッダー）
             _frameWriter.WriteLine(
-                "frame,trial_time_s,r_deg,v_deg,offset_deg,omega_deg_per_s,s,c,influence_k,dynamic_model,pitch_deg,gaze_target");
+                "frame,trial_time_s,r_deg,v_deg,offset_deg,omega_deg_per_s,s,c,influence_k,dynamic_model,width_reference,pitch_deg,gaze_target");
         }
 
         /// <summary>ファイル名に使う、パターンの短い名前</summary>
@@ -142,7 +144,7 @@ namespace DynamicHighlights
             // string.Format で、値をカンマ区切りの1行にまとめます。{0} {1} … に順番に値が入ります。
             // F3 は「小数点以下3桁」、F4 は「4桁」という書式です。
             _frameWriter.WriteLine(string.Format(Invariant,
-                "{0},{1:F4},{2:F3},{3:F3},{4:F3},{5:F3},{6:F4},{7:F4},{8},{9},{10:F3},{11}",
+                "{0},{1:F4},{2:F3},{3:F3},{4:F3},{5:F3},{6:F4},{7:F4},{8},{9},{10},{11:F3},{12}",
                 Time.frameCount,
                 trialTime,
                 controller.RealYaw,
@@ -153,6 +155,7 @@ namespace DynamicHighlights
                 controller.ControlStrength,
                 _influenceText,
                 _modelText,
+                _widthText,
                 controller.Pitch,
                 gazeTargetId));
         }
@@ -187,7 +190,7 @@ namespace DynamicHighlights
                 if (isNewFile)
                 {
                     writer.WriteLine(
-                        "participant,trial,set,trial_in_set,is_practice,pattern,condition,influence_k,dynamic_model,side," +
+                        "participant,trial,set,trial_in_set,is_practice,pattern,condition,influence_k,dynamic_model,width_reference,side," +
                         "highlight_yaw_deg,object_yaw_deg,target_id,is_intended,first_reach_s,dwell_s," +
                         "trial_duration_s,w_deg,s_ref,omega_std_deg_per_s,s_min,N,bezier_L_deg,frames_file");
                 }
@@ -199,8 +202,8 @@ namespace DynamicHighlights
                 {
                     bool isIntended = target.targetId == trial.IntendedTargetId; // この試行で見てもらう対象か
                     writer.WriteLine(string.Format(Invariant,
-                        "{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10:F1},{11},{12},{13},{14:F3},{15:F3},{16:F3}," +
-                        "{17},{18},{19},{20},{21},{22},{23}",
+                        "{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11:F1},{12},{13},{14},{15:F3},{16:F3},{17:F3}," +
+                        "{18},{19},{20},{21},{22},{23},{24}",
                         _participantId,
                         trial.Number,
                         trial.SetNumber,
@@ -210,6 +213,7 @@ namespace DynamicHighlights
                         trial.Condition,
                         InfluenceText(trial),
                         ModelText(trial),
+                        WidthText(trial),
                         ExperimentPlan.SideCode(trial.Side),
                         trial.HighlightYaw,
                         objectYaw,
@@ -233,6 +237,12 @@ namespace DynamicHighlights
         private static string ModelText(PlannedTrial trial)
         {
             return trial.Condition == ViewingCondition.DynamicControl ? trial.Model.ToString() : "";
+        }
+
+        /// <summary>CSV に書く幅の固定のしかた（動的制御の試行だけ Virtual / Real、それ以外は空欄）</summary>
+        private static string WidthText(PlannedTrial trial)
+        {
+            return trial.Condition == ViewingCondition.DynamicControl ? trial.WidthReference.ToString() : "";
         }
 
         /// <summary>CSV に書く影響度 k（動的制御の試行だけ値が入り、それ以外は空欄）</summary>

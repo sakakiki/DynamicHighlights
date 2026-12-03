@@ -62,6 +62,9 @@ namespace DynamicHighlights
         [Range(1f, 88f)]
         public float highlightWidth = 20f;
 
+        [Tooltip("見どころ範囲の幅を、どちらの視線方向で固定するか。違いが出るのは動的制御だけです。\nVirtual：仮想視線方向 v 上の幅を w に固定（元研究と同じ）。\nReal：実視線方向 r 上の幅を w/s_ref（s_ref=0.55、w=20 なら約 36.4°）に固定。s = s_ref のときは元研究と同じ形になります。")]
+        public WidthReference widthReference = WidthReference.Virtual;
+
         [Tooltip("L：折れ点の近くをベジェ曲線で置き換える長さ [度]（r-v グラフ上の長さ）。0 にすると角のある折れ線になります。\n元研究では、傾きの変化が滑らかに感じられる最小の値として 5 に固定。")]
         [Range(0f, 15f)]
         public float bezierLength = HighlightMapping.DefaultBezierLength;
@@ -108,6 +111,16 @@ namespace DynamicHighlights
         [Tooltip("候補を何周評価するか。1周の中では同じ候補は2回出ません。")]
         [Range(1, 5)]
         public int candidateRounds = 2;
+
+        [Header("■ 式の型の比較モード（直線型・反比例型・2次型を同じ k で採点する）")]
+
+        [Tooltip("比べるときの影響度 k（すべての型で同じ値を使う）。")]
+        [Range(0f, 1f)]
+        public float comparisonInfluence = 1f;
+
+        [Tooltip("3つの型を何周評価するか。1周の中では同じ型は2回出ません。")]
+        [Range(1, 5)]
+        public int comparisonRounds = 2;
 
         [Header("■ 角速度の計算")]
 
@@ -164,6 +177,9 @@ namespace DynamicHighlights
 
         /// <summary>w：見どころ範囲 [度]</summary>
         public float W => highlightWidth;
+
+        /// <summary>「r で固定」するときの、実視線方向上の幅 w/s_ref [度]</summary>
+        public float RealW => HighlightMapping.RealWidth(highlightWidth, referenceSlope);
 
         /// <summary>s_ref：基準の傾き（先行研究の s）</summary>
         public float SRef => referenceSlope;
@@ -264,6 +280,22 @@ namespace DynamicHighlights
                 }
             }
 
+            // ②' 実視線方向 r で幅を固定するモード：r 上の幅 w/s_ref で、制御関数が成り立つか
+            //     （仮想視線方向の幅は s によって変わるので、一番広い s = 1 と、一番強い s = s_min の両方を調べる）
+            if (widthReference == WidthReference.Real)
+            {
+                foreach (float angle in new[] { highlightDirection, beforePatternHighlightAngle, beyondPatternHighlightAngle })
+                {
+                    float narrow = HighlightMapping.EffectiveWidth(widthReference, highlightWidth, referenceSlope, slopeLowerLimit);
+                    if (!HighlightMapping.Validate(angle, RealW, 1f, bezierLength, out string detail) ||
+                        !HighlightMapping.Validate(angle, narrow, slopeLowerLimit, bezierLength, out detail))
+                    {
+                        message = $"w を r で固定するモード（r 上の幅 {RealW:F1}°）では、見どころの角度 {angle}° で制御関数が作れません：{detail}";
+                        return false;
+                    }
+                }
+            }
+
             // ③ 鑑賞対象（青い箱）が見どころ範囲（φ ± w/2）の中に入っていないか
             if (!IsOutsideHighlight(beforePatternObjectAngle, beforePatternHighlightAngle, out message) ||
                 !IsOutsideHighlight(beyondPatternObjectAngle, beyondPatternHighlightAngle, out message))
@@ -324,12 +356,14 @@ namespace DynamicHighlights
 
         /// <summary>
         /// 鑑賞対象の角度が、見どころ範囲（仮想視線方向で φ − w/2 〜 φ + w/2）の外にあるかを調べます。
+        /// r で固定するモードでは、仮想視線方向の幅が最大で w/s_ref まで広がるので、その幅で調べます。
         /// </summary>
         private bool IsOutsideHighlight(float objectAngle, float highlightAngle, out string message)
         {
-            if (Mathf.Abs(objectAngle - highlightAngle) <= highlightWidth / 2f)
+            float widest = widthReference == WidthReference.Real ? RealW : highlightWidth;
+            if (Mathf.Abs(objectAngle - highlightAngle) <= widest / 2f)
             {
-                message = $"鑑賞対象の角度 {objectAngle}° が、見どころ（{highlightAngle}°）の見どころ範囲 w={highlightWidth}° の中に入っています。";
+                message = $"鑑賞対象の角度 {objectAngle}° が、見どころ（{highlightAngle}°）の見どころ範囲（幅 {widest:F1}°）の中に入っています。";
                 return false;
             }
             message = string.Empty;

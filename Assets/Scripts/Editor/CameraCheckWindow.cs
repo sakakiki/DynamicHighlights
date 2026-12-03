@@ -121,7 +121,7 @@ namespace DynamicHighlights.EditorTools
         {
             string device = _headPose != null && _headPose.IsHmdActive ? "HMD" : "マウス模擬";
             string state = _flow != null ? _flow.CurrentState.ToString() : "-";
-            EditorGUILayout.LabelField($"入力：{device}　　実験の状態：{state}　　φ={_controller.CurrentPhi}°  式={ExperimentPlan.DescribeModel(_controller.CurrentModel)}  w={config.W}°  s_ref={config.SRef}  s_min={config.SMin}  ω_std={config.OmegaStd}°/s  k={_controller.CurrentInfluence:0.##}");
+            EditorGUILayout.LabelField($"入力：{device}　　実験の状態：{state}　　φ={_controller.CurrentPhi}°  式={ExperimentPlan.DescribeModel(_controller.CurrentModel)}  w={config.W}°（いまの v 上の幅 {_controller.CurrentWidth:F1}°）  s_ref={config.SRef}  s_min={config.SMin}  ω_std={config.OmegaStd}°/s  k={_controller.CurrentInfluence:0.##}");
 
             if (!config.IsValid(out string message))
             {
@@ -151,6 +151,7 @@ namespace DynamicHighlights.EditorTools
                 ConditionButton("動的制御（本研究）", ViewingCondition.DynamicControl);
                 EditorGUILayout.EndHorizontal();
                 DrawModelButtons();
+                DrawWidthButtons();
                 DrawInfluenceButtons(config);
             }
         }
@@ -172,6 +173,27 @@ namespace DynamicHighlights.EditorTools
                 {
                     _controller.ModelOverride = model;
                     _controller.InfluenceOverride = null;
+                }
+                GUI.backgroundColor = previous;
+            }
+            EditorGUILayout.EndHorizontal();
+        }
+
+        /// <summary>
+        /// 動的制御で、見どころ範囲の幅を v と r のどちらで固定するかを選ぶボタンを描きます。
+        /// </summary>
+        private void DrawWidthButtons()
+        {
+            EditorGUILayout.BeginHorizontal();
+            GUILayout.Label("幅の固定", GUILayout.Width(90));
+            foreach (WidthReference reference in (WidthReference[])System.Enum.GetValues(typeof(WidthReference)))
+            {
+                bool selected = _controller.CurrentWidthReference == reference;
+                Color previous = GUI.backgroundColor;
+                if (selected) GUI.backgroundColor = new Color(0.4f, 0.8f, 1f);
+                if (GUILayout.Button(ExperimentPlan.DescribeWidthReference(reference)))
+                {
+                    _controller.WidthReferenceOverride = reference;
                 }
                 GUI.backgroundColor = previous;
             }
@@ -391,7 +413,7 @@ namespace DynamicHighlights.EditorTools
 
             // 見どころ範囲（外側：画面の向きでの範囲 v₁〜v₂）
             float s = _controller.condition == ViewingCondition.NoControl ? 1f : _controller.Slope;
-            MappingEndpoints e = HighlightMapping.ComputeEndpoints(_controller.CurrentPhi, config.W, s);
+            MappingEndpoints e = HighlightMapping.ComputeEndpoints(_controller.CurrentPhi, _controller.CurrentWidth, s);
             DrawSector(center, radius, e.V1, e.V2, BandColor);
 
             // 内側の弧：いまの s のときの「実際の頭の向き」での範囲 r₁〜r₂

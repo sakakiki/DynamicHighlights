@@ -473,6 +473,55 @@ namespace DynamicHighlights.Tests
                 HighlightMapping.DynamicSlope(DynamicModel.Quadratic, 45f, OmegaStd, S0, 1f, SMin), Tolerance);
         }
 
+        // ---------------- 幅 w の固定のしかた（WidthReference） ----------------
+
+        [Test]
+        public void 幅をvで固定するときは傾きが変わってもv上の幅はwのまま()
+        {
+            foreach (float s in new[] { 0.4f, 0.55f, 1f })
+            {
+                Assert.AreEqual(W, HighlightMapping.EffectiveWidth(WidthReference.Virtual, W, S0, s), Tolerance, $"s = {s}");
+            }
+        }
+
+        [Test]
+        public void 幅をrで固定すると基準の傾きではv固定と同じになる()
+        {
+            float width = HighlightMapping.EffectiveWidth(WidthReference.Real, W, S0, S0);
+            Assert.AreEqual(W, width, Tolerance);
+            for (int r = 0; r <= 90; r++)
+            {
+                Assert.AreEqual(Map(r), HighlightMapping.MapAbsolute(r, Phi, width, S0, L), Tolerance, $"r = {r}");
+            }
+        }
+
+        [Test]
+        public void 幅をrで固定すると傾きが変わってもr上の範囲は動かない()
+        {
+            float realWidth = HighlightMapping.RealWidth(W, S0);
+            Assert.AreEqual(36.3636f, realWidth, Tolerance, "w / s_ref = 20 / 0.55");
+
+            foreach (float s in new[] { 0.4f, 0.55f, 0.8f, 1f })
+            {
+                float width = HighlightMapping.EffectiveWidth(WidthReference.Real, W, S0, s);
+                MappingEndpoints e = HighlightMapping.ComputeEndpoints(Phi, width, s);
+                Assert.AreEqual(Phi - realWidth / 2f, e.R1, Tolerance, $"r₁（s = {s}）");
+                Assert.AreEqual(Phi + realWidth / 2f, e.R2, Tolerance, $"r₂（s = {s}）");
+                Assert.AreEqual(realWidth * s, e.V2 - e.V1, Tolerance, $"v 上の幅（s = {s}）");
+            }
+            Assert.AreEqual(14.5455f, HighlightMapping.EffectiveWidth(WidthReference.Real, W, S0, 0.4f), Tolerance);
+        }
+
+        [Test]
+        public void 幅をrで固定して傾き1にすると制御なしと同じになる()
+        {
+            float width = HighlightMapping.EffectiveWidth(WidthReference.Real, W, S0, 1f);
+            for (int r = 0; r <= 90; r++)
+            {
+                Assert.AreEqual(r, HighlightMapping.MapAbsolute(r, Phi, width, 1f, L), Tolerance, $"r = {r}");
+            }
+        }
+
         // テストを短く書くための補助関数
         // 動的制御の傾き s（標準角速度・基準の傾き・下限はテスト用の値）
         private static float Slope(float omega, float k)

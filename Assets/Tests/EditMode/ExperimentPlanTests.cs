@@ -307,6 +307,28 @@ namespace DynamicHighlights.Tests
         }
 
         [Test]
+        public void 幅をrで固定する設定が使えて試行に記録される()
+        {
+            Assert.IsTrue(ExperimentPlan.Build("P01", _config).All(t => t.WidthReference == WidthReference.Virtual),
+                "初期値は v で固定（元研究と同じ）");
+
+            _config.widthReference = WidthReference.Real;
+            Assert.IsTrue(_config.IsValid(out string message), message);
+            Assert.AreEqual(36.3636f, _config.RealW, 1e-3f);
+            Assert.IsTrue(ExperimentPlan.Build("P01", _config).All(t => t.WidthReference == WidthReference.Real));
+        }
+
+        [Test]
+        public void 幅をrで固定すると広い見どころ範囲に入る鑑賞対象を見つけられる()
+        {
+            _config.beforePatternObjectAngle = 45f; // 見どころ 60° との差は 15°
+            Assert.IsTrue(_config.IsValid(out string message), message); // v 固定（幅 20°）なら範囲の外
+
+            _config.widthReference = WidthReference.Real; // r 上の幅 約36.4°（半分で約18.2°）なら範囲の中
+            Assert.IsFalse(_config.IsValid(out _));
+        }
+
+        [Test]
         public void パターンのおかしな設定を見つけられる()
         {
             _config.beforePatternObjectAngle = 55f; // 見どころ 60° の見どころ範囲（50〜70°）の中

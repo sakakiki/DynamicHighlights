@@ -124,6 +124,31 @@ namespace DynamicHighlights
         /// <summary>いま使っている角速度の影響度 k</summary>
         public float CurrentInfluence => InfluenceOverride ?? (config != null ? config.DefaultInfluenceFor(CurrentModel) : 1f);
 
+        /// <summary>
+        /// 見どころ範囲の幅を v と r のどちらで固定するかを、一時的に変えるための上書き値。
+        /// null なら設定ファイルの値（widthReference）を使います。考え方は PhiOverride と同じです。
+        /// </summary>
+        public WidthReference? WidthReferenceOverride { get; set; }
+
+        /// <summary>いま使っている「幅の固定のしかた」</summary>
+        public WidthReference CurrentWidthReference =>
+            WidthReferenceOverride ?? (config != null ? config.widthReference : WidthReference.Virtual);
+
+        /// <summary>
+        /// いま計算に使っている、仮想視線方向上の見どころ範囲の幅 [度]。
+        /// ふつうは w のままです。動的制御で「r で固定」するときだけ、傾き s に応じて変わります。
+        /// </summary>
+        public float CurrentWidth
+        {
+            get
+            {
+                if (config == null) return 20f;
+                return condition == ViewingCondition.DynamicControl
+                    ? HighlightMapping.EffectiveWidth(CurrentWidthReference, config.W, config.SRef, Slope)
+                    : config.W;
+            }
+        }
+
         /// <summary>制御強度 c = (1 − s)/(1 − s_ref)（0 = 制御なし、1 = 元研究と同じ強さ、1 より大きいとより強い）</summary>
         public float ControlStrength => condition == ViewingCondition.NoControl
             ? 0f
@@ -342,7 +367,8 @@ namespace DynamicHighlights
                 case ViewingCondition.DynamicControl:
                     // 本研究：s = s(ω) の絶対写像   v = F(r; s(ω))
                     // ※ 頭を急に止めると ω が下がって s が大きくなり、r が同じでも v が少し戻る（既知の挙動。実験前に口頭で注意する）
-                    return HighlightMapping.MapAbsolute(r, CurrentPhi, config.W, Slope, config.L);
+                    // 幅は CurrentWidth：v で固定なら w のまま、r で固定なら傾きに応じて変わる
+                    return HighlightMapping.MapAbsolute(r, CurrentPhi, CurrentWidth, Slope, config.L);
 
                 default:
                     return r;

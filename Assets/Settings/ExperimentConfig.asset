@@ -15,6 +15,7 @@ MonoBehaviour:
   highlightDirection: 45
   highlightWidth: 20
   bezierLength: 5
+  widthReference: 0
   dynamicModel: 0
   referenceSlope: 0.55
   standardOmega: 60
@@ -62,6 +63,8 @@ MonoBehaviour:
   - 0.9
   - 1
   candidateRounds: 2
+  comparisonInfluence: 1
+  comparisonRounds: 2
   velocityFrameCount: 5
   beforePatternHighlightAngle: 60
   beforePatternObjectAngle: 30

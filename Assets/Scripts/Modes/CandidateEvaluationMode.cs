@@ -6,7 +6,8 @@
 //   10点満点で採点してもらい、本番で使う k を絞り込むために使います。
 //
 // 【流れ】
-//   評価する式（直線型 / 反比例型）は、開始時の設定（dynamicModel）で決まり、候補もその式の一覧を使います。
+//   評価する式（直線型 / 反比例型 / 2次型）は、開始時の設定（dynamicModel）で決まり、候補もその式の一覧を使います。
+//   同じ流れで式の型を比べる ModelComparisonMode は、このクラスを継承して「候補の作り方」などを差し替えています。
 //
 //   ① 基準 … 制御なしで6試行（3パターン × 左右1回）。「これを 5 点とします」と伝える。採点はしない。
 //   ② 候補 … 候補の k を、1周の中で重ならないようにシャッフルした順番で、動的制御で6試行ずつ。
@@ -80,9 +81,8 @@ namespace DynamicHighlights
         private float _scoringStartTime;
         private string _setStartedAt = "";
         private string _evaluatorId = "";
-        private DynamicModel _model;   // この回で評価する動的制御の式（開始時の設定）
-        private readonly List<(DynamicModel model, float influence, float score)> _scores =
-            new List<(DynamicModel, float, float)>(); // この回の採点
+        private WidthReference _width; // この回の「幅の固定のしかた」（開始時の設定）
+        private readonly List<ScoreEntry> _scores = new List<ScoreEntry>(); // この回の採点
 
         private EvaluationSet CurrentSet => _sets[_setIndex];
         private PlannedTrial CurrentTrial => CurrentSet.Trials[_trialIndex];
@@ -98,6 +98,36 @@ namespace DynamicHighlights
         }
 
         // =================================================================
+        // 継承した側（式の型の比較モード）で差し替えるところ
+        // virtual は「継承したクラスで中身を置き換えてもよい」という印です。
+        // =================================================================
+
+        /// <summary>採点ファイル名の先頭</summary>
+        protected virtual string ScoreFilePrefix => "Candidate_";
+
+        /// <summary>フレームログのファイル名の先頭</summary>
+        protected virtual string FrameLogPrefix => "CandidateEval_";
+
+        /// <summary>評価する候補を、評価する順番に作ります。</summary>
+        protected virtual List<CandidateItem> BuildItems(string evaluatorId, ExperimentConfig config)
+        {
+            return CandidateEvaluationPlan.BuildOrder(
+                evaluatorId, config.ActiveCandidateInfluences, config.candidateRounds, config.dynamicModel);
+        }
+
+        /// <summary>実験者パネルに出す、このモードの設定の説明</summary>
+        protected virtual string DescribeSettings(ExperimentConfig config)
+        {
+            return $"式：{ExperimentPlan.DescribeModel(config.dynamicModel)}";
+        }
+
+        /// <summary>実験者パネルに出す、候補の名前（被験者の画面には出しません）</summary>
+        protected virtual string DescribeCandidate(DynamicModel model, float influence)
+        {
+            return $"k = {influence:0.###}";
+        }
+
+        // =================================================================
         // 開始・終了
         // =================================================================
 
@@ -107,7 +137,7 @@ namespace DynamicHighlights
 
             ExperimentConfig config = flow.config;
             _evaluatorId = flow.participantId;
-            _model = config.dynamicModel;
+            _width = config.widthReference;
             _scores.Clear();
 
             // ① 順番を作る（最初に基準、その後に候補）
@@ -121,22 +151,19 @@ namespace DynamicHighlights
                         new ConditionSpec(ViewingCondition.NoControl), random),
                 },
             };
-            foreach (CandidateItem item in CandidateEvaluationPlan.BuildOrder(
-                         _evaluatorId, config.ActiveCandidateInfluences, config.candidateRounds))
+            foreach (CandidateItem item in BuildItems(_evaluatorId, config))
             {
-                _sets.Add(new EvaluationSet
-                {
-                    Item = item,
-                    Trials = CandidateEvaluationPlan.BuildTrials(config, item.Order,
-                        new ConditionSpec(ViewingCondition.DynamicControl, item.Influence), random),
-                });
+                List<PlannedTrial> trials = CandidateEvaluationPlan.BuildTrials(config, item.Order,
+                    new ConditionSpec(ViewingCondition.DynamicControl, item.Influence), random);
+                foreach (PlannedTrial trial in trials) trial.Model = item.Model; // この候補の式で制御する
+                _sets.Add(new EvaluationSet { Item = item, Trials = trials });
             }
 
             // ② 採点の CSV を新しく作る
             Directory.CreateDirectory(flow.logger.OutputDirectory);
             string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
             ScoreFilePath = Path.Combine(flow.logger.OutputDirectory,
-                $"Candidate_{SanitizeId(_evaluatorId)}_{timestamp}.csv");
+                $"{ScoreFilePrefix}{SanitizeId(_evaluatorId)}_{timestamp}.csv");
             File.WriteAllText(ScoreFilePath, CandidateScores.Header + "\n", new UTF8Encoding(true));
 
             _setIndex = 0;
@@ -221,7 +248,7 @@ namespace DynamicHighlights
             }
 
             flow.PrepareTrialScene(CurrentTrial);
-            flow.logger.BeginTrial(_evaluatorId, CurrentTrial, "CandidateEval_");
+            flow.logger.BeginTrial(_evaluatorId, CurrentTrial, FrameLogPrefix);
             flow.instructionPanel.Hide();
             _trialTime = 0f;
             CurrentPhase = Phase.Running;
@@ -243,7 +270,7 @@ namespace DynamicHighlights
             if (CurrentSet.IsBaseline)
             {
                 // 基準は採点せず、5点として記録して次へ
-                AppendScoreRow("0", "0", CandidateScores.BaselineLabel, BaselineScore);
+                AppendScoreRow("0", "0", CandidateScores.BaselineLabel, BaselineScore, ""); // 基準に式は無い
                 NextSet($"基準の鑑賞は終わりです。\nいまの見え方を {BaselineScore} 点とします。\n\n");
             }
             else
@@ -309,8 +336,8 @@ namespace DynamicHighlights
             AppendScoreRow(item.Round.ToString(CultureInfo.InvariantCulture),
                 item.Order.ToString(CultureInfo.InvariantCulture),
                 item.Influence.ToString("0.###", CultureInfo.InvariantCulture),
-                _score);
-            _scores.Add((_model, item.Influence, _score));
+                _score, item.Model.ToString());
+            _scores.Add(new ScoreEntry(item.Model, item.Influence, _score, _width));
 
             flow.headDisplay.Hide();
             NextSet("採点を記録しました。\n\n");
@@ -336,10 +363,10 @@ namespace DynamicHighlights
         // 保存
         // =================================================================
 
-        private void AppendScoreRow(string round, string order, string influence, int score)
+        private void AppendScoreRow(string round, string order, string influence, int score, string model)
         {
             string line = string.Join(",", SanitizeId(_evaluatorId), round, order, influence,
-                score.ToString(CultureInfo.InvariantCulture), _setStartedAt, Now(), _model.ToString());
+                score.ToString(CultureInfo.InvariantCulture), _setStartedAt, Now(), model, _width.ToString());
             File.AppendAllText(ScoreFilePath, line + "\n", new UTF8Encoding(false));
         }
 
@@ -363,7 +390,8 @@ namespace DynamicHighlights
         public override void DrawPanel()
         {
             var small = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true };
-            GUILayout.Label($"影響度候補値評価モード　評価者：{_evaluatorId}　式：{ExperimentPlan.DescribeModel(_model)}");
+            GUILayout.Label($"{ModeName}モード　評価者：{_evaluatorId}　{DescribeSettings(flow.config)}　" +
+                            ExperimentPlan.DescribeWidthReference(_width));
 
             if (CurrentPhase == Phase.Finished)
             {
@@ -373,7 +401,8 @@ namespace DynamicHighlights
             {
                 string set = CurrentSet.IsBaseline
                     ? "基準（制御なし）"
-                    : $"{CurrentSet.Item.Order} / {_sets.Count - 1}（{CurrentSet.Item.Round} 周目）　k = {CurrentSet.Item.Influence:0.###}";
+                    : $"{CurrentSet.Item.Order} / {_sets.Count - 1}（{CurrentSet.Item.Round} 周目）　" +
+                      DescribeCandidate(CurrentSet.Item.Model, CurrentSet.Item.Influence);
                 GUILayout.Label($"いまの評価：{set}");
 
                 switch (CurrentPhase)
@@ -400,7 +429,7 @@ namespace DynamicHighlights
                 GUILayout.Label("この回の候補ごとの平均（回数）：", small);
                 foreach (ScoreSummary s in summaries)
                 {
-                    GUILayout.Label($"　k = {s.Influence:0.###}：{s.Mean:F1} 点（{s.Count} 回）", small);
+                    GUILayout.Label($"　{DescribeCandidate(s.Model, s.Influence)}：{s.Mean:F1} 点（{s.Count} 回）", small);
                 }
             }
             GUILayout.Label($"保存先：{ScoreFilePath}", small);

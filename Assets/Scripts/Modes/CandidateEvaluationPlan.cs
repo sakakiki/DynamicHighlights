@@ -17,18 +17,22 @@
 // =====================================================================
 
 using System.Collections.Generic;
+using System.Linq;
+using DynamicHighlights.Core;
 
 namespace DynamicHighlights
 {
-    /// <summary>評価する候補1つ分（何周目の何番目に、どの影響度を評価するか）</summary>
+    /// <summary>評価する候補1つ分（何周目の何番目に、どの式のどの影響度を評価するか）</summary>
     public readonly struct CandidateItem
     {
         public readonly int Round;     // 何周目か（1 から）
         public readonly int Order;     // 全体で何番目か（1 から）
         public readonly float Influence; // 影響度 k
+        public readonly DynamicModel Model; // 動的制御の式
 
-        public CandidateItem(int round, int order, float influence)
+        public CandidateItem(int round, int order, float influence, DynamicModel model = DynamicModel.Linear)
         {
+            Model = model;
             Round = round;
             Order = order;
             Influence = influence;
@@ -46,7 +50,9 @@ namespace DynamicHighlights
         /// <param name="evaluatorId">評価者ID（シードになる）</param>
         /// <param name="candidates">候補の影響度の一覧</param>
         /// <param name="rounds">何周するか</param>
-        public static List<CandidateItem> BuildOrder(string evaluatorId, IReadOnlyList<float> candidates, int rounds)
+        /// <param name="model">候補の影響度を評価する式</param>
+        public static List<CandidateItem> BuildOrder(string evaluatorId, IReadOnlyList<float> candidates, int rounds,
+            DynamicModel model = DynamicModel.Linear)
         {
             var random = new System.Random(ExperimentPlan.StableHash(evaluatorId));
             var result = new List<CandidateItem>();
@@ -65,11 +71,24 @@ namespace DynamicHighlights
 
                 foreach (float k in list)
                 {
-                    result.Add(new CandidateItem(round, result.Count + 1, k));
+                    result.Add(new CandidateItem(round, result.Count + 1, k, model));
                     previous = k;
                 }
             }
             return result;
+        }
+
+        /// <summary>
+        /// 式の型を比べるときの順番を作ります。影響度 k はそろえて、式だけを1周の中で重ならないように並べ替えます。
+        /// </summary>
+        public static List<CandidateItem> BuildComparisonOrder(string evaluatorId, IReadOnlyList<DynamicModel> models,
+            float influence, int rounds)
+        {
+            // 「何番目の式か」を候補の値とみなして、影響度の候補と同じ並べ替えを使う
+            float[] indices = Enumerable.Range(0, models.Count).Select(i => (float)i).ToArray();
+            return BuildOrder(evaluatorId, indices, rounds)
+                .Select(i => new CandidateItem(i.Round, i.Order, influence, models[(int)i.Influence]))
+                .ToList();
         }
 
         /// <summary>

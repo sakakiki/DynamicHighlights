@@ -107,6 +107,9 @@ namespace DynamicHighlights
         /// <summary>動的制御の式（直線型 / 反比例型 / 2次型）。試行を作ったときの設定が入る</summary>
         public DynamicModel Model;
 
+        /// <summary>見どころ範囲の幅を v と r のどちらで固定するか。試行を作ったときの設定が入る</summary>
+        public WidthReference WidthReference;
+
         /// <summary>パターン</summary>
         public ViewingPattern Pattern;
 
@@ -241,6 +244,7 @@ namespace DynamicHighlights
                 Condition = condition.Condition,
                 Influence = condition.Influence,
                 Model = config.dynamicModel,
+                WidthReference = config.widthReference,
                 Pattern = pattern,
                 Side = side,
                 HighlightYaw = side * highlightAngle,
@@ -407,6 +411,12 @@ namespace DynamicHighlights
                 case DynamicModel.Quadratic: return "2次型";
                 default: return "直線型";
             }
+        }
+
+        /// <summary>見どころ範囲の幅の固定のしかたの日本語名を返します。</summary>
+        public static string DescribeWidthReference(WidthReference reference)
+        {
+            return reference == WidthReference.Real ? "w を r で固定" : "w を v で固定";
         }
 
         /// <summary>向きの日本語名を返します（+1 → 右、−1 → 左）。</summary>

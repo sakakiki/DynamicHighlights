@@ -11,6 +11,7 @@
 //   ・頭を右に 25° 向けたとき、カメラが条件どおりの向き（v）になる
 //       通常のVR視聴 → 25°、制御一定 → 約 32.42°、動的制御（止まっている） → 25°
 //   ・見どころと反対側（左）を向いたときは、どの条件でも制御されない
+//   ・影響度候補値評価モードと式の型の比較モードで、採点が保存される
 //   ・試行を開始して終了すると CSV ファイルが保存され、パターンに応じてオブジェクトが表示される
 //   ・カメラ挙動チェックの自動再生で頭が動く
 //   ・スロー再生でも、角速度 ω は本来の速さで計算される
@@ -145,6 +146,7 @@ namespace DynamicHighlights.Tests
             Assert.IsTrue(File.Exists(framesFile), "フレームログが保存されている");
             StringAssert.Contains("influence_k", File.ReadAllLines(framesFile)[0], "影響度の列がある");
             StringAssert.Contains("dynamic_model", File.ReadAllLines(framesFile)[0], "式の列がある");
+            StringAssert.Contains("width_reference", File.ReadAllLines(framesFile)[0], "幅の固定の列がある");
             Assert.Greater(File.ReadAllLines(framesFile).Length, 5, "フレームログに行がある");
 
             string summary = Path.Combine(folder, "P99_summary.csv");
@@ -154,6 +156,7 @@ namespace DynamicHighlights.Tests
             StringAssert.Contains("pattern", lines[0], "パターンの列がある");
             StringAssert.Contains("influence_k", lines[0], "影響度の列がある");
             StringAssert.Contains("dynamic_model", lines[0], "式の列がある");
+            StringAssert.Contains("width_reference", lines[0], "幅の固定の列がある");
             Assert.IsFalse(lines[0].Contains("label"), "読み上げの列は無い");
             StringAssert.Contains(",Highlight,1,", lines[1], "見どころの行で、見てもらう対象（is_intended = 1）になっている");
 
@@ -206,6 +209,53 @@ namespace DynamicHighlights.Tests
             Assert.AreEqual(3, lines.Length, "見出し + 基準 + 1候補");
             StringAssert.Contains(",none,5,", lines[1]);
             StringAssert.Contains(",8,", lines[2]);
+
+            mode.End();
+            Assert.IsFalse(mode.IsActive);
+            Directory.Delete(folder, true);
+        }
+
+        [UnityTest]
+        public IEnumerator 式の型の比較モードで型ごとの採点が保存される()
+        {
+            _flow.logger.outputFolderName = TestFolder;
+            string folder = _flow.logger.OutputDirectory;
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+
+            ModelComparisonMode mode = _flow.comparisonMode;
+            Assert.IsNotNull(mode, "型の比較モードがありません");
+            _flow.participantId = "E02";
+            mode.Begin();
+
+            // 基準（制御なし）の6試行
+            for (int i = 0; i < 6; i++)
+            {
+                mode.StartTrial();
+                Assert.AreEqual(ViewingCondition.NoControl, _controller.condition, "基準は制御なし");
+                yield return Wait(2);
+                mode.EndTrial();
+            }
+
+            // 最初の型の6試行：動的制御で、影響度は比較モードの設定値
+            for (int i = 0; i < 6; i++)
+            {
+                mode.StartTrial();
+                Assert.AreEqual(ViewingCondition.DynamicControl, _controller.condition);
+                Assert.AreEqual(_controller.config.comparisonInfluence, _controller.CurrentInfluence, 1e-4f);
+                yield return Wait(2);
+                mode.EndTrial();
+            }
+            Assert.AreEqual(CandidateEvaluationMode.Phase.Scoring, mode.CurrentPhase);
+            mode.SetScore(7);
+            mode.ConfirmScore();
+
+            StringAssert.Contains("ModelCompare_E02", Path.GetFileName(mode.ScoreFilePath));
+            string[] lines = File.ReadAllLines(mode.ScoreFilePath);
+            Assert.AreEqual(3, lines.Length, "見出し + 基準 + 1つの型");
+            var scores = Core.CandidateScores.ParseLines(lines);
+            Assert.AreEqual(1, scores.Count, "基準の行は集計に入らない");
+            Assert.AreEqual(7f, scores[0].Score, 1e-4f);
+            Assert.AreEqual(_controller.config.comparisonInfluence, scores[0].Influence, 1e-4f);
 
             mode.End();
             Assert.IsFalse(mode.IsActive);

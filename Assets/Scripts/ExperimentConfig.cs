@@ -69,7 +69,7 @@ namespace DynamicHighlights
         // -----------------------------------------------------------------
         [Header("■ 動的制御のパラメータ（進捗報告2のモデル）")]
 
-        [Tooltip("角速度 ω から傾き s を決める式。\nLinear（直線型）：ω に比例して s を変え、s_min と 1 で打ち切る。影響度 k は 0 以上。\nHyperbolic（反比例型）：なめらかな曲線。影響度 k は 0〜1。s_min には近づくだけで打ち切りは起きない。\nどちらも ω = ω_std で先行研究と同じ、k = 0 で先行研究と完全に一致します。\n本番の実験と評価モードは、ここで選んだ式を使います。")]
+        [Tooltip("角速度 ω から傾き s を決める式。\nLinear（直線型）：ω に比例して s を変え、s_min と 1 で打ち切る。影響度 k は 0 以上。\nHyperbolic（反比例型）：なめらかな曲線。影響度 k は 0〜1。s_min には近づくだけで打ち切りは起きない。\nQuadratic（2次型）：ω の2乗で下がる放物線を s_min で打ち切る。影響度 k は 0〜1。\nどの式も ω = ω_std で先行研究と同じ、k = 0 で先行研究と完全に一致します。\n本番の実験と評価モードは、ここで選んだ式を使います。")]
         public DynamicModel dynamicModel = DynamicModel.Linear;
 
         [Tooltip("s_ref：基準の傾き。先行研究（制御一定）の条件ではこの値で固定され、動的制御では ω = ω_std のときにこの値になります。\n元研究の最適値（w = 20 で見どころの見やすさを重視したとき）の 0.55。")]
@@ -91,6 +91,9 @@ namespace DynamicHighlights
         [Tooltip("【反比例型】本番の実験で使う影響度 k の一覧（0〜1）。考え方は直線型の一覧と同じです（初期値は仮）。")]
         public float[] hyperbolicExperimentInfluences = { 0.4f, 0.7f, 1.0f };
 
+        [Tooltip("【2次型】本番の実験で使う影響度 k の一覧（0〜1）。考え方は直線型の一覧と同じです（初期値は仮）。")]
+        public float[] quadraticExperimentInfluences = { 0.4f, 0.7f, 1.0f };
+
         [Header("■ 影響度候補値評価モード")]
 
         [Tooltip("【直線型】評価モードで試す「角速度の影響度 k」の候補の一覧。")]
@@ -98,6 +101,9 @@ namespace DynamicHighlights
 
         [Tooltip("【反比例型】評価モードで試す影響度 k の候補の一覧（0〜1）。")]
         public float[] hyperbolicCandidateInfluences = { 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f };
+
+        [Tooltip("【2次型】評価モードで試す影響度 k の候補の一覧（0〜1）。")]
+        public float[] quadraticCandidateInfluences = { 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f };
 
         [Tooltip("候補を何周評価するか。1周の中では同じ候補は2回出ません。")]
         [Range(1, 5)]
@@ -174,13 +180,23 @@ namespace DynamicHighlights
         /// <summary>指定した式で、本番の実験に使う影響度の一覧</summary>
         public float[] ExperimentInfluencesFor(DynamicModel model)
         {
-            return model == DynamicModel.Hyperbolic ? hyperbolicExperimentInfluences : experimentInfluences;
+            switch (model)
+            {
+                case DynamicModel.Hyperbolic: return hyperbolicExperimentInfluences;
+                case DynamicModel.Quadratic: return quadraticExperimentInfluences;
+                default: return experimentInfluences;
+            }
         }
 
         /// <summary>指定した式で、評価モードに使う影響度の候補の一覧</summary>
         public float[] CandidateInfluencesFor(DynamicModel model)
         {
-            return model == DynamicModel.Hyperbolic ? hyperbolicCandidateInfluences : candidateInfluences;
+            switch (model)
+            {
+                case DynamicModel.Hyperbolic: return hyperbolicCandidateInfluences;
+                case DynamicModel.Quadratic: return quadraticCandidateInfluences;
+                default: return candidateInfluences;
+            }
         }
 
         /// <summary>いま選んでいる式（dynamicModel）の、本番で使う影響度の一覧</summary>
@@ -223,7 +239,9 @@ namespace DynamicHighlights
             if (!AreValidInfluences(experimentInfluences, "本番で使う影響度（直線型）", float.MaxValue, out message) ||
                 !AreValidInfluences(candidateInfluences, "候補の影響度（直線型）", float.MaxValue, out message) ||
                 !AreValidInfluences(hyperbolicExperimentInfluences, "本番で使う影響度（反比例型）", 1f, out message) ||
-                !AreValidInfluences(hyperbolicCandidateInfluences, "候補の影響度（反比例型）", 1f, out message))
+                !AreValidInfluences(hyperbolicCandidateInfluences, "候補の影響度（反比例型）", 1f, out message) ||
+                !AreValidInfluences(quadraticExperimentInfluences, "本番で使う影響度（2次型）", 1f, out message) ||
+                !AreValidInfluences(quadraticCandidateInfluences, "候補の影響度（2次型）", 1f, out message))
             {
                 return false;
             }
@@ -288,7 +306,7 @@ namespace DynamicHighlights
                 }
                 if (values[i] > max)
                 {
-                    message = $"{name}に {max} より大きい値（{values[i]}）があります。反比例型の影響度は 0〜1 にしてください。";
+                    message = $"{name}に {max} より大きい値（{values[i]}）があります。反比例型と2次型の影響度は 0〜1 にしてください。";
                     return false;
                 }
                 for (int j = i + 1; j < values.Length; j++)

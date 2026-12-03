@@ -229,7 +229,7 @@ namespace DynamicHighlights
             }
         }
 
-        /// <summary>CSV に書く動的制御の式（動的制御の試行だけ Linear / Hyperbolic、それ以外は空欄）</summary>
+        /// <summary>CSV に書く動的制御の式（動的制御の試行だけ Linear / Hyperbolic / Quadratic、それ以外は空欄）</summary>
         private static string ModelText(PlannedTrial trial)
         {
             return trial.Condition == ViewingCondition.DynamicControl ? trial.Model.ToString() : "";

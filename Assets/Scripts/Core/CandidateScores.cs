@@ -9,7 +9,7 @@
 // 【CSV の形（Candidate_評価者ID_日時.csv）】
 //   evaluator,round,order,influence_k,score,started_at,scored_at,dynamic_model
 //   基準（制御なし、5点）の行は influence_k が none なので、集計から除きます。
-//   dynamic_model は動的制御の式（Linear / Hyperbolic）です。この列が無い古いファイルは Linear とみなします。
+//   dynamic_model は動的制御の式（Linear / Hyperbolic / Quadratic）です。この列が無い古いファイルは Linear とみなします。
 //   同じ k でも式が違えば制御の強さが違うので、式ごとに分けて集計します。
 //
 // 【標準偏差】

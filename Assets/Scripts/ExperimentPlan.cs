@@ -104,7 +104,7 @@ namespace DynamicHighlights
         /// <summary>角速度の影響度 k（動的制御のときだけ値がある。null ならそれ以外）</summary>
         public float? Influence;
 
-        /// <summary>動的制御の式（直線型 / 反比例型）。試行を作ったときの設定が入る</summary>
+        /// <summary>動的制御の式（直線型 / 反比例型 / 2次型）。試行を作ったときの設定が入る</summary>
         public DynamicModel Model;
 
         /// <summary>パターン</summary>
@@ -383,7 +383,7 @@ namespace DynamicHighlights
         }
 
         /// <summary>
-        /// 条件の名前を CSV やファイル名用の文字にします（例：Fixed、Dynamic_k0.5、反比例型は Hyperbolic_k0.5）。
+        /// 条件の名前を CSV やファイル名用の文字にします（例：Fixed、Dynamic_k0.5、反比例型は Hyperbolic_k0.5、2次型は Quadratic_k0.5）。
         /// </summary>
         public static string ConditionCode(ViewingCondition condition, float? influence,
             DynamicModel model = DynamicModel.Linear)
@@ -393,7 +393,7 @@ namespace DynamicHighlights
                 case ViewingCondition.NoControl: return "NoControl";
                 case ViewingCondition.FixedControl: return "Fixed";
                 default:
-                    string name = model == DynamicModel.Hyperbolic ? "Hyperbolic_k" : "Dynamic_k";
+                    string name = model == DynamicModel.Linear ? "Dynamic_k" : model + "_k"; // 直線型は以前からの名前
                     return name + (influence ?? 0f).ToString("0.###", CultureInfo.InvariantCulture);
             }
         }
@@ -401,7 +401,12 @@ namespace DynamicHighlights
         /// <summary>動的制御の式の日本語名を返します。</summary>
         public static string DescribeModel(DynamicModel model)
         {
-            return model == DynamicModel.Hyperbolic ? "反比例型" : "直線型";
+            switch (model)
+            {
+                case DynamicModel.Hyperbolic: return "反比例型";
+                case DynamicModel.Quadratic: return "2次型";
+                default: return "直線型";
+            }
         }
 
         /// <summary>向きの日本語名を返します（+1 → 右、−1 → 左）。</summary>

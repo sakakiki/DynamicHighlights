@@ -290,6 +290,23 @@ namespace DynamicHighlights.Tests
         }
 
         [Test]
+        public void 二次型を選ぶと条件の影響度は2次型の一覧になる()
+        {
+            _config.dynamicModel = DynamicModel.Quadratic;
+            Assert.IsTrue(_config.IsValid(out string message), message);
+
+            float[] influences = ExperimentPlan.ExperimentConditions(_config)
+                .Where(c => c.Condition == ViewingCondition.DynamicControl)
+                .Select(c => c.Influence.Value).ToArray();
+            CollectionAssert.AreEqual(_config.quadraticExperimentInfluences, influences);
+            Assert.AreEqual("Quadratic_k1",
+                ExperimentPlan.ConditionCode(ViewingCondition.DynamicControl, 1f, DynamicModel.Quadratic));
+
+            _config.quadraticExperimentInfluences = new[] { 1.5f };
+            Assert.IsFalse(_config.IsValid(out _), "2次型の影響度は 1 まで");
+        }
+
+        [Test]
         public void パターンのおかしな設定を見つけられる()
         {
             _config.beforePatternObjectAngle = 55f; // 見どころ 60° の見どころ範囲（50〜70°）の中

@@ -405,6 +405,74 @@ namespace DynamicHighlights.Tests
                 HighlightMapping.DynamicSlope(DynamicModel.Hyperbolic, 30f, OmegaStd, S0, 1f, SMin), Tolerance);
         }
 
+        // ---------------- 2次型の動的制御（DynamicModel.Quadratic） ----------------
+
+        [Test]
+        public void 二次型_影響度が0ならどの角速度でも先行研究と同じ()
+        {
+            foreach (float omega in new[] { 0f, 10f, OmegaStd, 200f, 1000f })
+            {
+                Assert.AreEqual(S0, Quad(omega, 0f), Tolerance, $"ω = {omega}");
+            }
+        }
+
+        [Test]
+        public void 二次型_標準角速度なら影響度によらず先行研究と同じ()
+        {
+            foreach (float k in new[] { 0.2f, 0.5f, 1f })
+            {
+                Assert.AreEqual(S0, Quad(OmegaStd, k), Tolerance, $"k = {k}");
+            }
+        }
+
+        [Test]
+        public void 二次型_式どおりの値になる()
+        {
+            Assert.AreEqual(1f, Quad(0f, 1f), Tolerance);
+            Assert.AreEqual(0.775f, Quad(0f, 0.5f), Tolerance);
+            // k = 1：1 − 0.45 × (ω/60)²
+            Assert.AreEqual(0.8875f, Quad(30f, 1f), Tolerance);
+            Assert.AreEqual(0.746875f, Quad(45f, 1f), Tolerance);
+            Assert.AreEqual(0.4555f, Quad(66f, 1f), Tolerance);
+        }
+
+        [Test]
+        public void 二次型_速い側は下限で打ち切る()
+        {
+            // 式のままだと k = 1 では 90°/秒 で負になるので、下限 0.4 で打ち切る（約 69.3°/秒 から）
+            Assert.Greater(Quad(69f, 1f), SMin);
+            Assert.AreEqual(SMin, Quad(70f, 1f), Tolerance);
+            Assert.AreEqual(SMin, Quad(90f, 1f), Tolerance);
+            Assert.AreEqual(SMin, Quad(1000f, 1f), Tolerance);
+        }
+
+        [Test]
+        public void 二次型_速くなっても傾きは増えず下限と1の間に収まる()
+        {
+            foreach (float k in new[] { 0.2f, 0.5f, 1f })
+            {
+                float previous = Quad(0f, k);
+                for (float omega = 1f; omega <= 300f; omega += 1f)
+                {
+                    float s = Quad(omega, k);
+                    Assert.LessOrEqual(s, previous + 1e-6f, $"k = {k}, ω = {omega}");
+                    Assert.GreaterOrEqual(s, SMin - 1e-6f);
+                    Assert.LessOrEqual(s, 1f);
+                    previous = s;
+                }
+            }
+        }
+
+        [Test]
+        public void 二次型_影響度は丸められ負の角速度は絶対値になる()
+        {
+            Assert.AreEqual(Quad(30f, 1f), Quad(30f, 2f), Tolerance);
+            Assert.AreEqual(S0, Quad(30f, -1f), Tolerance);
+            Assert.AreEqual(Quad(45f, 1f), Quad(-45f, 1f), Tolerance);
+            Assert.AreEqual(Quad(45f, 1f),
+                HighlightMapping.DynamicSlope(DynamicModel.Quadratic, 45f, OmegaStd, S0, 1f, SMin), Tolerance);
+        }
+
         // テストを短く書くための補助関数
         // 動的制御の傾き s（標準角速度・基準の傾き・下限はテスト用の値）
         private static float Slope(float omega, float k)
@@ -416,6 +484,12 @@ namespace DynamicHighlights.Tests
         private static float Hyper(float omega, float k)
         {
             return HighlightMapping.SlopeFromOmegaHyperbolic(omega, OmegaStd, S0, k, SMin);
+        }
+
+        // 2次型の傾き s
+        private static float Quad(float omega, float k)
+        {
+            return HighlightMapping.SlopeFromOmegaQuadratic(omega, OmegaStd, S0, k, SMin);
         }
 
         // 滑らかな制御関数（元研究の最終形：φ = 45, w = 20, s = 0.55, L = 5）

@@ -11,7 +11,7 @@
 //   （グラフの描き方は Docs/使い方ガイド.md を参照）
 //
 // 【出力される列】
-//   dynamic_model   … 動的制御の式（Linear = 直線型、Hyperbolic = 反比例型）。両方の式を出力します
+//   dynamic_model   … 動的制御の式（Linear = 直線型、Hyperbolic = 反比例型、Quadratic = 2次型）。すべての式を出力します
 //   omega_deg_per_s … 角速度 ω [度/秒]
 //   influence_k     … 角速度の影響度 k（その式の本番の一覧と、k = 0（先行研究と同じ）を出力）
 //   s               … その ω と k のときの傾き s
@@ -62,7 +62,7 @@ namespace DynamicHighlights.EditorTools
             string path = Path.Combine(folder, fileName);
 
             // ③ 表を作る
-            //    式：直線型と反比例型の両方
+            //    式：直線型・反比例型・2次型のすべて
             //    k：0（先行研究と同じ）と、その式の本番で使う影響度の一覧
             //    ω：0 から ω_std の 5 倍まで、ω_std の 1/12 刻み（ω_std=60 なら 5°/s 刻みで 300°/s まで）
             //       （反比例型は速い側でもゆっくり変化し続けるので、広めに出します）
@@ -73,7 +73,7 @@ namespace DynamicHighlights.EditorTools
             float omegaStep = config.OmegaStd / 12f;
             int rStart = config.Phi >= 0f ? 0 : -90;
             int rEnd = config.Phi >= 0f ? 90 : 0;
-            foreach (DynamicModel model in new[] { DynamicModel.Linear, DynamicModel.Hyperbolic })
+            foreach (DynamicModel model in (DynamicModel[])System.Enum.GetValues(typeof(DynamicModel)))
             {
                 var influences = new System.Collections.Generic.List<float> { 0f };
                 influences.AddRange(config.ExperimentInfluencesFor(model));

@@ -156,14 +156,14 @@ namespace DynamicHighlights.EditorTools
         }
 
         /// <summary>
-        /// 動的制御の「式」（直線型 / 反比例型）を選ぶボタンを描きます。
+        /// 動的制御の「式」（直線型 / 反比例型 / 2次型）を選ぶボタンを描きます。
         /// 式を切り替えると k の一覧も変わるので、k は「その式の既定値」に戻します。
         /// </summary>
         private void DrawModelButtons()
         {
             EditorGUILayout.BeginHorizontal();
             GUILayout.Label("動的制御の式", GUILayout.Width(90));
-            foreach (DynamicModel model in new[] { DynamicModel.Linear, DynamicModel.Hyperbolic })
+            foreach (DynamicModel model in (DynamicModel[])System.Enum.GetValues(typeof(DynamicModel)))
             {
                 bool selected = _controller.CurrentModel == model;
                 Color previous = GUI.backgroundColor;

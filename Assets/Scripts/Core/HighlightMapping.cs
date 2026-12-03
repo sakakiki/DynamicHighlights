@@ -64,6 +64,9 @@ namespace DynamicHighlights.Core
 
         /// <summary>反比例型：1 から s_min へなめらかに近づく曲線と、一定値 s_ref を k の割合で混ぜる（0 ≦ k ≦ 1）</summary>
         Hyperbolic = 1,
+
+        /// <summary>2次型：1 から ω の2乗に比例して下がる放物線と、一定値 s_ref を k の割合で混ぜ、下限 s_min で打ち切る（0 ≦ k ≦ 1）</summary>
+        Quadratic = 2,
     }
 
     /// <summary>
@@ -412,14 +415,65 @@ namespace DynamicHighlights.Core
         }
 
         /// <summary>
-        /// 指定した式（直線型 / 反比例型）で、角速度 ω から傾き s を計算します。引数の意味は2つの式で共通です。
+        /// 角速度 ω から傾き s を計算します（2次型の動的制御）。
+        /// <para>
+        ///   c(x) = k·( (s₀ − 1)/ω₀² · x² + 1 ) + (1 − k)·s₀ 　を [s_s, 1] の範囲に収める
+        /// </para>
+        /// <para>
+        /// 式の記号と変数の対応は反比例型と同じです（x = ω、ω₀ = 標準角速度、s₀ = 基準の傾き、k = 影響度）。
+        /// 提示された式の左辺 c(x) は「傾き s」のことです（このプログラムの「制御強度 c」とは別のものです）。
+        /// </para>
+        /// <para>
+        /// ・|ω| = ω₀ … k がいくつでも s = s₀（元研究と同じ）<br/>
+        /// ・k = 0    … どの ω でも s = s₀（元研究と完全に一致）<br/>
+        /// ・ω = 0    … s = s₀ + k(1 − s₀)。止まっている付近では傾きがほとんど変わらない（放物線の頂点）<br/>
+        /// ・速い側   … 急に下がる。式のままだと下がり続けて 0 や負になる（k = 1、s₀ = 0.55、ω₀ = 60 では
+        ///              約 89°/秒 で 0）ので、下限 s_s で打ち切る。この打ち切りは提示された式に追加したものです。
+        /// </para>
+        /// <para>
+        /// 例（s₀ = 0.55、ω₀ = 60、s_s = 0.40、k = 1）：
+        ///   ω=0 → 1.0、ω=30 → 0.888、ω=60 → 0.55、ω=69.3 以上 → 0.40
+        /// </para>
+        /// </summary>
+        /// <param name="omega">角速度 ω [度/秒]（符号はどちらでもよい。内部で絶対値を使う）</param>
+        /// <param name="standardOmega">標準角速度 ω₀ [度/秒]</param>
+        /// <param name="referenceSlope">基準の傾き s₀（元研究の s）</param>
+        /// <param name="influence">制御の影響度 k（0〜1。範囲外は 0〜1 に直して使う）</param>
+        /// <param name="lowerLimit">傾きの最小値 s_s</param>
+        public static float SlopeFromOmegaQuadratic(float omega, float standardOmega, float referenceSlope,
+            float influence, float lowerLimit)
+        {
+            if (standardOmega <= 0f) return referenceSlope;
+
+            // k は「放物線」と「一定値 s₀」を混ぜる割合なので 0〜1 に収める
+            float k = Mathf.Clamp01(influence);
+            float ratio = Mathf.Abs(omega) / standardOmega; // x / ω₀
+
+            // 放物線 g(x) = (s₀ − 1)·(x/ω₀)² + 1 ：x = 0 で 1、x = ω₀ で s₀
+            float curve = (referenceSlope - 1f) * ratio * ratio + 1f;
+
+            // c(x) = k·g(x) + (1 − k)·s₀
+            float s = k * curve + (1f - k) * referenceSlope;
+
+            // 速い側は下がり続けるので、直線型と同じく [s_min, 1] に収める
+            return Mathf.Clamp(s, lowerLimit, 1f);
+        }
+
+        /// <summary>
+        /// 指定した式（直線型 / 反比例型 / 2次型）で、角速度 ω から傾き s を計算します。引数の意味はどの式でも共通です。
         /// </summary>
         public static float DynamicSlope(DynamicModel model, float omega, float standardOmega, float referenceSlope,
             float influence, float lowerLimit)
         {
-            return model == DynamicModel.Hyperbolic
-                ? SlopeFromOmegaHyperbolic(omega, standardOmega, referenceSlope, influence, lowerLimit)
-                : SlopeFromOmega(omega, standardOmega, referenceSlope, influence, lowerLimit);
+            switch (model)
+            {
+                case DynamicModel.Hyperbolic:
+                    return SlopeFromOmegaHyperbolic(omega, standardOmega, referenceSlope, influence, lowerLimit);
+                case DynamicModel.Quadratic:
+                    return SlopeFromOmegaQuadratic(omega, standardOmega, referenceSlope, influence, lowerLimit);
+                default:
+                    return SlopeFromOmega(omega, standardOmega, referenceSlope, influence, lowerLimit);
+            }
         }
 
         /// <summary>

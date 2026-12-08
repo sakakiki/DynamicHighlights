@@ -17,21 +17,21 @@ MonoBehaviour:
   widthReference: 0
   bezierLength: 5
   referenceSlope: 0.55
-  standardOmega: 60
+  standardOmega: 45
   experimentInfluences:
-  - 0.0075
-  - 0.015
-  - 0.03
+  - 0.01
+  - 0.02
+  - 0.04
   candidateInfluences:
-  - 0.0075
-  - 0.009
   - 0.01
   - 0.012
-  - 0.015
-  - 0.018
-  - 0.0225
+  - 0.01333
+  - 0.016
+  - 0.02
+  - 0.024
   - 0.03
-  - 0.045
+  - 0.04
+  - 0.06
   candidateRounds: 2
   velocityFrameCount: 5
   beforePatternHighlightAngle: 60

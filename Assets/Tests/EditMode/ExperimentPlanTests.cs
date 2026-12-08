@@ -262,10 +262,10 @@ namespace DynamicHighlights.Tests
         [Test]
         public void 影響度の下限は標準角速度で変わる()
         {
-            Assert.AreEqual(0.0075f, _config.MinInfluence, 1e-6f);
+            Assert.AreEqual(0.01f, _config.MinInfluence, 1e-6f);
             Assert.IsTrue(_config.IsValid(out string message), message);
 
-            _config.standardOmega = 40f; // 下限は 0.01125 になり、初期値の 0.0075 は使えない
+            _config.standardOmega = 40f; // 下限は 0.01125 になり、初期値の 0.01 は使えない
             Assert.AreEqual(0.01125f, _config.MinInfluence, 1e-6f);
             Assert.IsFalse(_config.IsValid(out _));
         }

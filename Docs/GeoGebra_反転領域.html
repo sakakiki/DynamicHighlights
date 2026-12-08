@@ -15,14 +15,23 @@
     （右へ回している場合の図です）
 
   【スライダー】
-    ω   … 角速度 [度/秒]。制御が変化する範囲（左の節点〜ω_std）の外では、反転は起きないので何も塗られません
+    ω_r … 角速度 [度/秒]。制御が変化する範囲（ω_L 〜 ω_std）の外では、反転は起きないので何も塗られません
     k   … 影響度
-    phi … 見どころの方向 φ
+    φ   … 見どころの方向
     A   … 面積の割合を計算するときの α の範囲（−A 〜 +A）
 
   【式】
-    反転の条件は k・G・α > ω です。G = (∂F/∂s) / (∂F/∂r) は制御関数の形だけで決まります。
-    下の Gv（v で固定）・Gr（r で固定）が G です。引数は GeoGebra の都合で x ですが、中身は r です。
+    論文の ω_v の式をそのまま使い、「ω_v < 0」になる (α, r) を塗っています（図の x が α、y が r）。
+
+      α = d|ω_r|/dt、 s = s_ref − k(|ω_r| − ω_std)、 h = w/(2s)、 H = w/(2 s_ref)
+
+      中央（V2・R2）     ω_v = s ω_r − kα(r − φ)
+      手前（V1：v固定）  ω_v = (φ−w/2)/(φ−h) × [ ω_r + (w/2) kα r / (s²(φ−h)) ]
+      手前（R1：r固定）  ω_v = [ (φ−sH) ω_r + kαH r ] / (φ−H)
+      奥  （V3：v固定）  ω_v = (90−φ−w/2)/(90−φ−h) × [ ω_r − (w/2) kα(90−r) / (s²(90−φ−h)) ]
+      奥  （R3：r固定）  ω_v = [ (90−φ−sH) ω_r − kαH(90−r) ] / (90−φ−H)
+
+    かぎかっこの外の係数や分母は正なので、不等式ではかぎかっこの中（分子）だけを見ています。
     角を丸めるベジェ曲線は省いています（面積の割合の差は 0.2 ポイント以内）。
   =====================================================================
 -->
@@ -43,46 +52,45 @@
   <script>
     // GeoGebra の入力欄に1行ずつ入れるのと同じコマンドです
     const COMMANDS = [
-      // ---- スライダーと定数 ----
-      'ω = Slider(0, 45, 0.5)',
+      // ---- スライダーと定数（名前は論文の記号に合わせています） ----
+      'ω_r = Slider(0, 45, 0.5)',
       'k = Slider(0.01, 0.06, 0.001)',
-      'phi = Slider(30, 60, 15)',
+      'φ = Slider(30, 60, 15)',
       'A = Slider(100, 800, 50)',
-      'wstd = 45',        // 標準角速度 ω_std
-      'sref = 0.55',      // 基準の傾き s_ref
-      'wid = 20',         // 見どころの幅 w
-      // ---- いまの ω での傾き s と、r 方向の半分の幅 ----
-      'wL = wstd - (1 - sref) / k',
-      's = If(ω <= wL, 1, ω < wstd, sref - k (ω - wstd), sref)',
-      'H = wid / (2 sref)',   // r で固定するときの r 上の半分の幅
-      'h = wid / (2 s)',      // v で固定するときの r 上の半分の幅
-      // ---- G = (∂F/∂s)/(∂F/∂r)。制御が変化する範囲の外では定義しない ----
-      'Gv(x) = If(ω > wL && ω < wstd, If(0 < x < phi - h, -x (wid / 2) / (s^2 (phi - h)), phi - h <= x <= phi + h, (x - phi) / s, phi + h < x < 90, (90 - x) (wid / 2) / (s^2 (90 - phi - h))))',
-      'Gr(x) = If(ω > wL && ω < wstd, If(0 < x < phi - H, -x H / (phi - s H), phi - H <= x <= phi + H, (x - phi) / s, phi + H < x < 90, (90 - x) H / (90 - phi - s H)))',
-      // ---- 反転する領域（不等式。x が α、y が r） ----
-      'm = If(s < 1 && ω < wstd, ω / k)',   // 反転が起きない ω では定義しない
-      'V1: y > phi + s m / x && y < 90 - m s^2 (90 - phi - h) / (wid x / 2) && x > 0',
-      'V2: y > -m s^2 (phi - h) / (wid x / 2) && y < phi + s m / x && x < 0',
-      // r で固定の方は、境界の式が途中で切り替わるので2つずつに分ける（xp・xn が切り替わる α）
-      'xp = m (90 - phi - s H) / (H (90 - phi - H))',
-      'xn = -m (phi - s H) / (H (phi - H))',
-      'R1: y > phi + s m / x && y < 90 - m (90 - phi - s H) / (H x) && x > xp',
-      'R2: y > phi + s m / x && y < phi + H && x > 0 && x <= xp',
-      'R3: y > -m (phi - s H) / (H x) && y < phi + s m / x && x < xn',
-      'R4: y > phi - H && y < phi + s m / x && x < 0 && x >= xn',
+      'ω_{std} = 45',     // 標準角速度
+      's_{ref} = 0.55',   // 基準の傾き
+      'w = 20',           // 見どころの幅
+      // ---- いまの ω_r での傾き s と、r 上の半分の幅 ----
+      'ω_L = ω_{std} - (1 - s_{ref}) / k',
+      's = If(ω_r <= ω_L, 1, ω_r < ω_{std}, s_{ref} - k (ω_r - ω_{std}), s_{ref})',
+      'h = w / (2 s)',        // v で固定するとき
+      'H = w / (2 s_{ref})',  // r で固定するとき
+      // s が一定の範囲では ds/dt = 0 なので、K を定義せず何も塗らないようにする
+      'K = If(ω_r > ω_L && ω_r < ω_{std}, k)',
+      // ---- 反転する領域 ω_v < 0（x が α、y が r）。V は v で固定、R は r で固定 ----
+      // 番号は 1 = 手前の区間、2 = 中央の区間、3 = 奥の区間
+      'V1: ω_r + (w / 2) K x y / (s^2 (φ - h)) < 0 && 0 < y && y < φ - h',
+      'V2: s ω_r - K x (y - φ) < 0 && φ - h <= y && y <= φ + h',
+      'V3: ω_r - (w / 2) K x (90 - y) / (s^2 (90 - φ - h)) < 0 && φ + h < y && y < 90',
+      'R1: (φ - s H) ω_r + K x H y < 0 && 0 < y && y < φ - H',
+      'R2: s ω_r - K x (y - φ) < 0 && φ - H <= y && y <= φ + H',
+      'R3: (90 - φ - s H) ω_r - K x H (90 - y) < 0 && φ + H < y && y < 90',
       // ---- 塗られる割合 [%]（α が −A〜+A、r が 0〜90 の長方形に対して） ----
-      'fv(x) = If(k A abs(Gv(x)) > ω, A - ω / (k abs(Gv(x))), 0)',
-      'fr(x) = If(k A abs(Gr(x)) > ω, A - ω / (k abs(Gr(x))), 0)',
+      // α_v・α_r は、各 r で ω_v = 0 になる α の大きさ（引数は GeoGebra の都合で x だが中身は r）
+      'α_v(x) = If(0 < x < φ - h, ω_r s^2 (φ - h) / (K (w / 2) x), φ - h <= x <= φ + h, s ω_r / (K abs(x - φ)), φ + h < x < 90, ω_r s^2 (90 - φ - h) / (K (w / 2) (90 - x)))',
+      'α_r(x) = If(0 < x < φ - H, (φ - s H) ω_r / (K H x), φ - H <= x <= φ + H, s ω_r / (K abs(x - φ)), φ + H < x < 90, (90 - φ - s H) ω_r / (K H (90 - x)))',
+      'fv(x) = If(α_v(x) < A, A - α_v(x), 0)',
+      'fr(x) = If(α_r(x) < A, A - α_r(x), 0)',
       'areaV = NIntegral(fv, 0, 90) / (180 A) * 100',
       'areaR = NIntegral(fr, 0, 90) / (180 A) * 100',
       // ---- 画面に出す数値 ----
-      'textS = Text("s = " + s + "（左の節点 " + wL + "°/秒）", (60, 32))',
+      'textS = Text("s = " + s + "（左の節点 " + ω_L + "°/秒）", (60, 32))',
       'textV = Text("青 v で固定：" + areaV + " %", (60, 24))',
       'textR = Text("橙 r で固定：" + areaR + " %", (60, 16))'
     ];
 
     // 初期値
-    const INITIAL = { 'ω': 9, k: 0.01, phi: 45, A: 400 };
+    const INITIAL = { 'ω_r': 9, k: 0.01, 'φ': 45, A: 400 };
 
     // コマンドを実行して、色と表示範囲を整える
     function build(api) {
@@ -92,8 +100,8 @@
         const name = command.split(' ')[0];
         if (name in INITIAL) api.setValue(name, INITIAL[name]);
       }
-      for (const name of ['Gv', 'Gr', 'fv', 'fr']) api.setVisible(name, false);
-      const regions = ['V1', 'V2', 'R1', 'R2', 'R3', 'R4'];
+      for (const name of ['α_v', 'α_r', 'fv', 'fr']) api.setVisible(name, false);
+      const regions = ['V1', 'V2', 'V3', 'R1', 'R2', 'R3'];
       for (const name of regions) {
         if (name[0] === 'V') api.setColor(name, 42, 120, 214);
         else api.setColor(name, 235, 104, 52);
@@ -136,7 +144,7 @@
         appletOnLoad: api => whenReady(api, () => {
           const failed = build(api);
           document.getElementById('status').textContent = failed.length === 0
-            ? '塗った所が反転（右へ回すとき）。横軸 α [度/秒²]（左：減速、右：加速）、縦軸 r [度]。ω などのスライダーを動かせます。'
+            ? '塗った所が反転（右へ回すとき）。横軸 α [度/秒²]（左：減速、右：加速）、縦軸 r [度]。ω_r などのスライダーを動かせます。'
             : '作れなかった式があります：' + failed.join(' / ');
         })
       }, true).inject('ggb');

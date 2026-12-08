@@ -11,7 +11,7 @@
 //   ・頭を右に 25° 向けたとき、カメラが条件どおりの向き（v）になる
 //       通常のVR視聴 → 25°、制御一定 → 約 32.42°、動的制御（止まっている） → 25°
 //   ・見どころと反対側（左）を向いたときは、どの条件でも制御されない
-//   ・影響度候補値評価モードと式の型の比較モードで、採点が保存される
+//   ・影響度候補値評価モードで、採点が保存される
 //   ・試行を開始して終了すると CSV ファイルが保存され、パターンに応じてオブジェクトが表示される
 //   ・カメラ挙動チェックの自動再生で頭が動く
 //   ・スロー再生でも、角速度 ω は本来の速さで計算される
@@ -77,7 +77,6 @@ namespace DynamicHighlights.Tests
             config.highlightWidth = 20f;
             config.referenceSlope = 0.55f;
             config.standardOmega = 60f;
-            config.slopeLowerLimit = 0.4f;
             config.bezierLength = 5f;
             _controller.config = config;
 
@@ -94,18 +93,12 @@ namespace DynamicHighlights.Tests
             Assert.AreEqual(32.42f, _controller.VirtualYaw, 0.1f);
             Assert.AreEqual(32.42f, CameraYaw(), 0.1f, "カメラの向き");
 
-            // ③ 動的制御（k = 1）：止まっていれば ω = 0 → s = 1 → v = r = 25°
-            _controller.InfluenceOverride = 1f;
+            // ③ 動的制御（k = 0.015）：止まっていれば ω = 0 → s = 1 → v = r = 25°
+            _controller.InfluenceOverride = 0.015f;
             _controller.SetCondition(ViewingCondition.DynamicControl);
             yield return Wait(10);
             Assert.AreEqual(1f, _controller.Slope, 0.01f);
             Assert.AreEqual(25f, _controller.VirtualYaw, 0.1f);
-
-            // ③' 動的制御（k = 0）：先行研究（制御一定）とまったく同じ → v ≒ 32.42°
-            _controller.InfluenceOverride = 0f;
-            yield return Wait(3);
-            Assert.AreEqual(0.55f, _controller.Slope, 0.001f);
-            Assert.AreEqual(32.42f, _controller.VirtualYaw, 0.1f);
             _controller.InfluenceOverride = null;
 
             // ④ 見どころと反対側（左 30°）は、制御一定でも制御されない（見どころは右の1か所だけ）
@@ -145,7 +138,6 @@ namespace DynamicHighlights.Tests
 
             Assert.IsTrue(File.Exists(framesFile), "フレームログが保存されている");
             StringAssert.Contains("influence_k", File.ReadAllLines(framesFile)[0], "影響度の列がある");
-            StringAssert.Contains("dynamic_model", File.ReadAllLines(framesFile)[0], "式の列がある");
             StringAssert.Contains("width_reference", File.ReadAllLines(framesFile)[0], "幅の固定の列がある");
             Assert.Greater(File.ReadAllLines(framesFile).Length, 5, "フレームログに行がある");
 
@@ -155,7 +147,6 @@ namespace DynamicHighlights.Tests
             Assert.AreEqual(2, lines.Length, "ヘッダー + 表示していたオブジェクト（見どころ）の1行");
             StringAssert.Contains("pattern", lines[0], "パターンの列がある");
             StringAssert.Contains("influence_k", lines[0], "影響度の列がある");
-            StringAssert.Contains("dynamic_model", lines[0], "式の列がある");
             StringAssert.Contains("width_reference", lines[0], "幅の固定の列がある");
             Assert.IsFalse(lines[0].Contains("label"), "読み上げの列は無い");
             StringAssert.Contains(",Highlight,1,", lines[1], "見どころの行で、見てもらう対象（is_intended = 1）になっている");
@@ -216,53 +207,6 @@ namespace DynamicHighlights.Tests
         }
 
         [UnityTest]
-        public IEnumerator 式の型の比較モードで型ごとの採点が保存される()
-        {
-            _flow.logger.outputFolderName = TestFolder;
-            string folder = _flow.logger.OutputDirectory;
-            if (Directory.Exists(folder)) Directory.Delete(folder, true);
-
-            ModelComparisonMode mode = _flow.comparisonMode;
-            Assert.IsNotNull(mode, "型の比較モードがありません");
-            _flow.participantId = "E02";
-            mode.Begin();
-
-            // 基準（制御なし）の6試行
-            for (int i = 0; i < 6; i++)
-            {
-                mode.StartTrial();
-                Assert.AreEqual(ViewingCondition.NoControl, _controller.condition, "基準は制御なし");
-                yield return Wait(2);
-                mode.EndTrial();
-            }
-
-            // 最初の型の6試行：動的制御で、影響度は比較モードの設定値
-            for (int i = 0; i < 6; i++)
-            {
-                mode.StartTrial();
-                Assert.AreEqual(ViewingCondition.DynamicControl, _controller.condition);
-                Assert.AreEqual(_controller.config.comparisonInfluence, _controller.CurrentInfluence, 1e-4f);
-                yield return Wait(2);
-                mode.EndTrial();
-            }
-            Assert.AreEqual(CandidateEvaluationMode.Phase.Scoring, mode.CurrentPhase);
-            mode.SetScore(7);
-            mode.ConfirmScore();
-
-            StringAssert.Contains("ModelCompare_E02", Path.GetFileName(mode.ScoreFilePath));
-            string[] lines = File.ReadAllLines(mode.ScoreFilePath);
-            Assert.AreEqual(3, lines.Length, "見出し + 基準 + 1つの型");
-            var scores = Core.CandidateScores.ParseLines(lines);
-            Assert.AreEqual(1, scores.Count, "基準の行は集計に入らない");
-            Assert.AreEqual(7f, scores[0].Score, 1e-4f);
-            Assert.AreEqual(_controller.config.comparisonInfluence, scores[0].Influence, 1e-4f);
-
-            mode.End();
-            Assert.IsFalse(mode.IsActive);
-            Directory.Delete(folder, true);
-        }
-
-        [UnityTest]
         public IEnumerator 自動再生のパターンで頭が動く()
         {
             CameraCheckDriver driver = GetOrAddDriver();
@@ -296,7 +240,7 @@ namespace DynamicHighlights.Tests
 
             // 「速く往復」（150°/秒）を 0.25 倍のスローで再生する
             CameraCheckDriver.MotionPattern pattern = CameraCheckDriver.CreatePatterns(config.Phi)[1];
-            _controller.InfluenceOverride = 1f;
+            _controller.InfluenceOverride = 0.015f;
             _controller.SetCondition(ViewingCondition.DynamicControl);
             Assert.IsTrue(driver.Play(pattern));
             Assert.IsTrue(driver.SetPlaybackSpeed(0.25f));
@@ -308,7 +252,7 @@ namespace DynamicHighlights.Tests
 
             Assert.Greater(realElapsed, 0.9f, "現実の時間では約 4 倍（1.2 秒）かかる＝映像はスロー");
             Assert.AreEqual(150f, _controller.Omega, 10f, "ω は本来の速さ（150°/秒）で計算される");
-            Assert.AreEqual(config.SMin, _controller.Slope, 0.02f, "ω が ω_std よりずっと速いので s は下限 s_min");
+            Assert.AreEqual(config.SRef, _controller.Slope, 0.001f, "ω が ω_std より速いので、先行研究と同じ s_ref");
 
             driver.ResetTime();
             Assert.AreEqual(1f, Time.timeScale, 1e-4f, "元に戻すと等速");

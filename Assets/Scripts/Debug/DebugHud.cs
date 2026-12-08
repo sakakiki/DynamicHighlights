@@ -85,7 +85,8 @@ namespace DynamicHighlights
             GUILayout.Label($"s = {controller.Slope:F3}   c = {controller.ControlStrength:F2}", style);
             if (controller.condition == ViewingCondition.DynamicControl)
             {
-                GUILayout.Label($"{ExperimentPlan.DescribeModel(controller.CurrentModel)}   影響度 k = {controller.CurrentInfluence:0.##}   ω_std = {config.OmegaStd:F0}°/s", style);
+                float leftNode = HighlightMapping.LeftNodeOmega(config.OmegaStd, config.SRef, controller.CurrentInfluence);
+                GUILayout.Label($"影響度 k = {controller.CurrentInfluence:0.#####}   節点 {leftNode:F0} / {config.OmegaStd:F0}°/s", style);
                 GUILayout.Label($"{ExperimentPlan.DescribeWidthReference(controller.CurrentWidthReference)}   v 上の幅 = {controller.CurrentWidth:F1}°", style);
             }
 

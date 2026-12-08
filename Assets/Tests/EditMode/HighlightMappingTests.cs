@@ -17,7 +17,7 @@
 //
 // 【ここで使う値】
 //   元研究の論文で最終的に使われた φ = 45°, w = 20°, s = 0.55, L = 5 を基本にします。
-//   動的制御のテストは、標準角速度 60°/秒・傾きの下限 0.4 を使います。
+//   動的制御のテストは、標準角速度 60°/秒（このとき影響度 k の下限は 0.0075）を使います。
 //   （角のある折れ線の確認だけは、スライド8と同じ s = 0.5 も使います）
 //
 // 【元研究のコードと比べた値について】
@@ -37,7 +37,7 @@ namespace DynamicHighlights.Tests
         private const float S0 = 0.55f;   // 元研究の最適値
         private const float L = 5f;       // 元研究のベジェ曲線の長さ
         private const float OmegaStd = 60f; // 標準角速度（テスト用の値）
-        private const float SMin = 0.4f;    // 傾きの下限
+        private const float KMin = 0.0075f; // 影響度の下限 (1 − 0.55) / 60
         private const float Tolerance = 1e-3f; // 許す誤差
 
         // ---------------- 論文の式 2.1〜2.5：端点 ----------------
@@ -197,50 +197,92 @@ namespace DynamicHighlights.Tests
             Assert.AreEqual(-150f, Map(-150f), Tolerance);
         }
 
-        // ---------------- 動的制御：s(ω) ----------------
+        // ---------------- 動的制御：s(ω)（節点が2つある折れ線） ----------------
 
         [Test]
-        public void 影響度が0ならどの角速度でも先行研究と同じ()
+        public void 影響度の下限では左の節点がs軸に重なる()
         {
-            foreach (float omega in new[] { 0f, 30f, 60f, 120f, 300f })
+            Assert.AreEqual(KMin, HighlightMapping.MinimumInfluence(OmegaStd, S0), 1e-6f, "(1 − s_ref) / ω_std");
+            Assert.AreEqual(0f, HighlightMapping.LeftNodeOmega(OmegaStd, S0, KMin), Tolerance);
+            Assert.AreEqual(1f, Slope(0f, KMin), Tolerance);
+            Assert.Less(Slope(1f, KMin), 1f);
+        }
+
+        [Test]
+        public void 標準角速度以上なら影響度によらず先行研究と同じ()
+        {
+            foreach (float k in new[] { KMin, 0.015f, 0.03f, 1f })
             {
-                Assert.AreEqual(S0, Slope(omega, 0f), Tolerance, $"ω = {omega}");
+                foreach (float omega in new[] { OmegaStd, 90f, 150f, 1000f })
+                {
+                    Assert.AreEqual(S0, Slope(omega, k), Tolerance, $"k = {k}, ω = {omega}");
+                }
             }
         }
 
         [Test]
-        public void 標準角速度なら影響度によらず先行研究と同じ()
+        public void 式どおりの値になる()
         {
-            foreach (float k in new[] { 0f, 0.5f, 1f, 2f })
+            // k = 0.0075（下限）：0 から 60 まで直線
+            Assert.AreEqual(0.775f, Slope(30f, KMin), Tolerance);
+            Assert.AreEqual(0.6625f, Slope(45f, KMin), Tolerance);
+            // k = 0.015：左の節点は 30
+            Assert.AreEqual(1f, Slope(0f, 0.015f), Tolerance);
+            Assert.AreEqual(1f, Slope(15f, 0.015f), Tolerance);
+            Assert.AreEqual(0.775f, Slope(45f, 0.015f), Tolerance);
+            // k = 0.03：左の節点は 45
+            Assert.AreEqual(1f, Slope(40f, 0.03f), Tolerance);
+            Assert.AreEqual(0.775f, Slope(52.5f, 0.03f), Tolerance);
+        }
+
+        [Test]
+        public void 左の節点より遅いと制御なしになる()
+        {
+            Assert.AreEqual(30f, HighlightMapping.LeftNodeOmega(OmegaStd, S0, 0.015f), Tolerance);
+            Assert.AreEqual(45f, HighlightMapping.LeftNodeOmega(OmegaStd, S0, 0.03f), Tolerance);
+            Assert.AreEqual(1f, Slope(29.9f, 0.015f), Tolerance);
+            Assert.AreEqual(1f - 0.015f, Slope(31f, 0.015f), Tolerance, "節点を 1°/秒 超えると k だけ下がる");
+        }
+
+        [Test]
+        public void 速くなるほど傾きは増えず途切れずに基準と1の間に収まる()
+        {
+            foreach (float k in new[] { KMin, 0.015f, 0.045f })
             {
-                Assert.AreEqual(S0, Slope(OmegaStd, k), Tolerance, $"k = {k}");
+                float previous = Slope(0f, k);
+                for (float omega = 0.5f; omega <= 200f; omega += 0.5f)
+                {
+                    float s = Slope(omega, k);
+                    Assert.LessOrEqual(s, previous + 1e-5f, $"k = {k}, ω = {omega}");
+                    Assert.LessOrEqual(previous - s, k * 0.5f + 1e-4f, "急に飛ばない（節点でもつながっている）");
+                    Assert.GreaterOrEqual(s, S0 - 1e-5f);
+                    Assert.LessOrEqual(s, 1f);
+                    previous = s;
+                }
             }
         }
 
         [Test]
-        public void ゆっくりなら制御が弱く速ければ強くなる()
+        public void 下限より小さい影響度は下限として計算する()
         {
-            // k = 0.5：ω = 0 → 0.55 + 0.5 × 0.45 = 0.775、ω = 90 → 0.55 − 0.5 × 0.45 × 0.5 = 0.4375
-            Assert.AreEqual(0.775f, Slope(0f, 0.5f), Tolerance, "止まっていても k < 1 なら弱い制御が残る");
-            Assert.AreEqual(0.4375f, Slope(90f, 0.5f), Tolerance);
-            // k = 1：ω = 0 でちょうど制御なし（s = 1）
-            Assert.AreEqual(1f, Slope(0f, 1f), Tolerance);
-            // 影響度が大きいほど、基準からの変化が大きい
-            Assert.Greater(Slope(30f, 1f), Slope(30f, 0.5f));
-            Assert.Less(Slope(70f, 1f), Slope(70f, 0.5f));
-        }
-
-        [Test]
-        public void 傾きは下限と1で頭打ちになる()
-        {
-            Assert.AreEqual(SMin, Slope(300f, 1f), Tolerance, "速すぎても s_min より小さくならない");
-            Assert.AreEqual(1f, Slope(0f, 2f), Tolerance, "遅すぎても 1 を超えない");
+            foreach (float k in new[] { 0f, -1f, 0.001f })
+            {
+                Assert.AreEqual(Slope(30f, KMin), Slope(30f, k), Tolerance, $"k = {k}");
+                Assert.AreEqual(0f, HighlightMapping.LeftNodeOmega(OmegaStd, S0, k), Tolerance);
+            }
         }
 
         [Test]
         public void 左回り負の角速度でも絶対値で計算する()
         {
-            Assert.AreEqual(Slope(90f, 0.5f), Slope(-90f, 0.5f), Tolerance);
+            Assert.AreEqual(Slope(45f, 0.015f), Slope(-45f, 0.015f), Tolerance);
+        }
+
+        [Test]
+        public void 式が作れない設定では基準の傾きのまま()
+        {
+            Assert.AreEqual(1f, HighlightMapping.SlopeFromOmega(30f, OmegaStd, 1f, 0.015f), Tolerance);
+            Assert.AreEqual(S0, HighlightMapping.SlopeFromOmega(30f, 0f, S0, 0.015f), Tolerance);
         }
 
         [Test]
@@ -249,7 +291,6 @@ namespace DynamicHighlights.Tests
             Assert.AreEqual(0f, HighlightMapping.ControlStrength(1f, S0), Tolerance, "s=1 → c=0（制御なし）");
             Assert.AreEqual(1f, HighlightMapping.ControlStrength(S0, S0), Tolerance, "s=s_ref → c=1（元研究と同じ）");
             Assert.AreEqual(0.5f, HighlightMapping.ControlStrength(0.775f, S0), Tolerance);
-            Assert.Greater(HighlightMapping.ControlStrength(SMin, S0), 1f, "元研究より強い制御は c > 1");
         }
 
         // ---------------- パラメータのチェック ----------------
@@ -281,20 +322,12 @@ namespace DynamicHighlights.Tests
         [Test]
         public void 止まったままsが戻るとvが動く_既知の挙動()
         {
-            // 動的制御（k = 1）で r = 25° まで速く回すと s = s_min = 0.4 なので v = 37°。
-            // そこで急に止まると ω = 0 → s = 1 に戻り v = 25° になる（頭は止まっているのに視界が 12° 戻る）。
+            // 動的制御で r = 25° まで速く回すと s = s_ref = 0.55 なので v は約 32.4°。
+            // そこで急に止まると ω = 0 → s = 1 に戻り v = 25° になる（頭は止まっているのに視界が約 7.4° 戻る）。
             // 研究の焦点ではないため、実験前に被験者へ口頭で伝えて対応する挙動です。
-            float vFast = HighlightMapping.MapAbsolute(25f, Phi, W, Slope(300f, 1f), L);
-            float vStopped = HighlightMapping.MapAbsolute(25f, Phi, W, Slope(0f, 1f), L);
-            Assert.AreEqual(12f, vFast - vStopped, 0.01f);
-        }
-
-        [Test]
-        public void 影響度0なら急停止しても視界は動かない()
-        {
-            float vFast = HighlightMapping.MapAbsolute(25f, Phi, W, Slope(300f, 0f), L);
-            float vStopped = HighlightMapping.MapAbsolute(25f, Phi, W, Slope(0f, 0f), L);
-            Assert.AreEqual(0f, vFast - vStopped, Tolerance);
+            float vFast = HighlightMapping.MapAbsolute(25f, Phi, W, Slope(150f, 0.015f), L);
+            float vStopped = HighlightMapping.MapAbsolute(25f, Phi, W, Slope(0f, 0.015f), L);
+            Assert.AreEqual(7.42f, vFast - vStopped, 0.05f);
         }
 
         // ---------------- 角度の便利関数 ----------------
@@ -312,165 +345,6 @@ namespace DynamicHighlights.Tests
             var rotation = UnityEngine.Quaternion.Euler(-20f, 30f, 0f); // 上を 20° 向きながら右に 30°
             Assert.AreEqual(30f, HighlightMapping.YawOf(rotation, 0f), 0.01f);
             Assert.AreEqual(20f, HighlightMapping.PitchOf(rotation), 0.01f);
-        }
-
-        // ---------------- 反比例型の動的制御（DynamicModel.Hyperbolic） ----------------
-
-        [Test]
-        public void 反比例型_影響度が0ならどの角速度でも先行研究と同じ()
-        {
-            foreach (float omega in new[] { 0f, 10f, OmegaStd, 200f, 1000f })
-            {
-                Assert.AreEqual(S0, Hyper(omega, 0f), Tolerance, $"ω = {omega}");
-            }
-        }
-
-        [Test]
-        public void 反比例型_標準角速度なら影響度によらず先行研究と同じ()
-        {
-            foreach (float k in new[] { 0.2f, 0.5f, 1f })
-            {
-                Assert.AreEqual(S0, Hyper(OmegaStd, k), Tolerance, $"k = {k}");
-            }
-        }
-
-        [Test]
-        public void 反比例型_式どおりの値になる()
-        {
-            // 止まっているときは s_ref + k(1 − s_ref)。k = 1 のときだけ制御オフ（s = 1）
-            Assert.AreEqual(1f, Hyper(0f, 1f), Tolerance);
-            Assert.AreEqual(0.775f, Hyper(0f, 0.5f), Tolerance);
-            // k = 1、s_ref = 0.55、s_min = 0.4、ω_std = 60 のときの値（式を手計算したもの）
-            Assert.AreEqual(0.64f, Hyper(30f, 1f), Tolerance);
-            Assert.AreEqual(0.4857f, Hyper(120f, 1f), Tolerance);
-            Assert.AreEqual(0.4375f, Hyper(300f, 1f), Tolerance);
-            // k は「反比例の曲線」と「先行研究の値」を混ぜる割合
-            Assert.AreEqual((0.4857f + S0) / 2f, Hyper(120f, 0.5f), Tolerance);
-        }
-
-        [Test]
-        public void 反比例型_速いほど傾きが小さくなり下限と1の間に収まる()
-        {
-            foreach (float k in new[] { 0.2f, 0.5f, 1f })
-            {
-                float previous = Hyper(0f, k);
-                for (float omega = 5f; omega <= 1000f; omega += 5f)
-                {
-                    float s = Hyper(omega, k);
-                    Assert.Less(s, previous, $"k = {k}, ω = {omega}");
-                    Assert.Greater(s, SMin, "下限は下回らない");
-                    Assert.LessOrEqual(s, 1f);
-                    previous = s;
-                }
-            }
-        }
-
-        [Test]
-        public void 反比例型_非常に速いと下限に近づくが届かない()
-        {
-            float s = Hyper(10000f, 1f);
-            Assert.Greater(s, SMin);
-            Assert.Less(s, SMin + 0.01f);
-        }
-
-        [Test]
-        public void 反比例型_影響度は0から1の範囲に丸められる()
-        {
-            // 1 を超える k では傾きが 1 を超えたり下限を割ったりするので、1 として扱う
-            Assert.AreEqual(Hyper(0f, 1f), Hyper(0f, 1.5f), Tolerance);
-            Assert.AreEqual(Hyper(300f, 1f), Hyper(300f, 3f), Tolerance);
-            Assert.AreEqual(S0, Hyper(0f, -1f), Tolerance);
-        }
-
-        [Test]
-        public void 反比例型_下限と基準が同じなら基準のまま()
-        {
-            // そのまま計算すると ω = 0 で 0 ÷ 0 になる組み合わせ
-            Assert.AreEqual(S0, HighlightMapping.SlopeFromOmegaHyperbolic(0f, OmegaStd, S0, 1f, S0), Tolerance);
-            Assert.AreEqual(S0, HighlightMapping.SlopeFromOmegaHyperbolic(100f, OmegaStd, S0, 1f, S0), Tolerance);
-        }
-
-        [Test]
-        public void 反比例型_左回り負の角速度でも絶対値で計算する()
-        {
-            Assert.AreEqual(Hyper(120f, 1f), Hyper(-120f, 1f), Tolerance);
-        }
-
-        [Test]
-        public void 式の種類を指定して傾きを計算できる()
-        {
-            Assert.AreEqual(Slope(30f, 1f),
-                HighlightMapping.DynamicSlope(DynamicModel.Linear, 30f, OmegaStd, S0, 1f, SMin), Tolerance);
-            Assert.AreEqual(Hyper(30f, 1f),
-                HighlightMapping.DynamicSlope(DynamicModel.Hyperbolic, 30f, OmegaStd, S0, 1f, SMin), Tolerance);
-        }
-
-        // ---------------- 2次型の動的制御（DynamicModel.Quadratic） ----------------
-
-        [Test]
-        public void 二次型_影響度が0ならどの角速度でも先行研究と同じ()
-        {
-            foreach (float omega in new[] { 0f, 10f, OmegaStd, 200f, 1000f })
-            {
-                Assert.AreEqual(S0, Quad(omega, 0f), Tolerance, $"ω = {omega}");
-            }
-        }
-
-        [Test]
-        public void 二次型_標準角速度なら影響度によらず先行研究と同じ()
-        {
-            foreach (float k in new[] { 0.2f, 0.5f, 1f })
-            {
-                Assert.AreEqual(S0, Quad(OmegaStd, k), Tolerance, $"k = {k}");
-            }
-        }
-
-        [Test]
-        public void 二次型_式どおりの値になる()
-        {
-            Assert.AreEqual(1f, Quad(0f, 1f), Tolerance);
-            Assert.AreEqual(0.775f, Quad(0f, 0.5f), Tolerance);
-            // k = 1：1 − 0.45 × (ω/60)²
-            Assert.AreEqual(0.8875f, Quad(30f, 1f), Tolerance);
-            Assert.AreEqual(0.746875f, Quad(45f, 1f), Tolerance);
-            Assert.AreEqual(0.4555f, Quad(66f, 1f), Tolerance);
-        }
-
-        [Test]
-        public void 二次型_速い側は下限で打ち切る()
-        {
-            // 式のままだと k = 1 では 90°/秒 で負になるので、下限 0.4 で打ち切る（約 69.3°/秒 から）
-            Assert.Greater(Quad(69f, 1f), SMin);
-            Assert.AreEqual(SMin, Quad(70f, 1f), Tolerance);
-            Assert.AreEqual(SMin, Quad(90f, 1f), Tolerance);
-            Assert.AreEqual(SMin, Quad(1000f, 1f), Tolerance);
-        }
-
-        [Test]
-        public void 二次型_速くなっても傾きは増えず下限と1の間に収まる()
-        {
-            foreach (float k in new[] { 0.2f, 0.5f, 1f })
-            {
-                float previous = Quad(0f, k);
-                for (float omega = 1f; omega <= 300f; omega += 1f)
-                {
-                    float s = Quad(omega, k);
-                    Assert.LessOrEqual(s, previous + 1e-6f, $"k = {k}, ω = {omega}");
-                    Assert.GreaterOrEqual(s, SMin - 1e-6f);
-                    Assert.LessOrEqual(s, 1f);
-                    previous = s;
-                }
-            }
-        }
-
-        [Test]
-        public void 二次型_影響度は丸められ負の角速度は絶対値になる()
-        {
-            Assert.AreEqual(Quad(30f, 1f), Quad(30f, 2f), Tolerance);
-            Assert.AreEqual(S0, Quad(30f, -1f), Tolerance);
-            Assert.AreEqual(Quad(45f, 1f), Quad(-45f, 1f), Tolerance);
-            Assert.AreEqual(Quad(45f, 1f),
-                HighlightMapping.DynamicSlope(DynamicModel.Quadratic, 45f, OmegaStd, S0, 1f, SMin), Tolerance);
         }
 
         // ---------------- 幅 w の固定のしかた（WidthReference） ----------------
@@ -523,22 +397,10 @@ namespace DynamicHighlights.Tests
         }
 
         // テストを短く書くための補助関数
-        // 動的制御の傾き s（標準角速度・基準の傾き・下限はテスト用の値）
+        // 動的制御の傾き s（標準角速度・基準の傾きはテスト用の値）
         private static float Slope(float omega, float k)
         {
-            return HighlightMapping.SlopeFromOmega(omega, OmegaStd, S0, k, SMin);
-        }
-
-        // 反比例型の傾き s（標準角速度・基準の傾き・下限はテスト用の値）
-        private static float Hyper(float omega, float k)
-        {
-            return HighlightMapping.SlopeFromOmegaHyperbolic(omega, OmegaStd, S0, k, SMin);
-        }
-
-        // 2次型の傾き s
-        private static float Quad(float omega, float k)
-        {
-            return HighlightMapping.SlopeFromOmegaQuadratic(omega, OmegaStd, S0, k, SMin);
+            return HighlightMapping.SlopeFromOmega(omega, OmegaStd, S0, k);
         }
 
         // 滑らかな制御関数（元研究の最終形：φ = 45, w = 20, s = 0.55, L = 5）

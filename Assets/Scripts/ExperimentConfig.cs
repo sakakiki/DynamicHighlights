@@ -70,57 +70,28 @@ namespace DynamicHighlights
         public float bezierLength = HighlightMapping.DefaultBezierLength;
 
         // -----------------------------------------------------------------
-        [Header("■ 動的制御のパラメータ（進捗報告2のモデル）")]
+        [Header("■ 動的制御のパラメータ（節点が2つある折れ線の式）")]
 
-        [Tooltip("角速度 ω から傾き s を決める式。\nLinear（直線型）：ω に比例して s を変え、s_min と 1 で打ち切る。影響度 k は 0 以上。\nHyperbolic（反比例型）：なめらかな曲線。影響度 k は 0〜1。s_min には近づくだけで打ち切りは起きない。\nQuadratic（2次型）：ω の2乗で下がる放物線を s_min で打ち切る。影響度 k は 0〜1。\nどの式も ω = ω_std で先行研究と同じ、k = 0 で先行研究と完全に一致します。\n本番の実験と評価モードは、ここで選んだ式を使います。")]
-        public DynamicModel dynamicModel = DynamicModel.Linear;
-
-        [Tooltip("s_ref：基準の傾き。先行研究（制御一定）の条件ではこの値で固定され、動的制御では ω = ω_std のときにこの値になります。\n元研究の最適値（w = 20 で見どころの見やすさを重視したとき）の 0.55。")]
+        [Tooltip("s_ref：基準の傾き。先行研究（制御一定）の条件ではこの値で固定され、動的制御では ω が ω_std 以上のときにこの値になります。\n元研究の最適値（w = 20 で見どころの見やすさを重視したとき）の 0.55。")]
         [Range(0.05f, 1f)]
         [FormerlySerializedAs("minSlope")] // 以前の項目名（minSlope）で保存された値を引き継ぐ
         public float referenceSlope = 0.55f;
 
-        [Tooltip("ω_std：標準角速度 [度/秒]。ふつうに見回すときの速さ。この速さのとき、動的制御は元研究と同じ強さになります。\n「標準角速度測定モード」で測った値に合わせてください（初期値の 60 は仮の値）。")]
+        [Tooltip("ω_std：標準角速度 [度/秒]。ふつうに見回すときの速さ。この速さ以上では、動的制御は元研究と同じ強さになり、これより遅いと弱くなります。\n「標準角速度測定モード」で測った値に合わせてください（初期値の 60 は仮の値）。")]
         [Min(1f)]
         public float standardOmega = 60f;
 
-        [Tooltip("s_min：傾きの下限（強い制御の頭打ち）。元研究の予備評価で実用的とされた範囲の下限が 0.4 です。")]
-        [Range(0.05f, 1f)]
-        public float slopeLowerLimit = 0.4f;
-
-        [Tooltip("【直線型】本番の実験で使う「角速度の影響度 k」の一覧。動的制御の条件はこの数だけでき、先行研究の条件と合わせて n+1 条件になります。\nk = 0 は先行研究と完全に一致するので入れないでください。評価モードで絞り込んだ3つを入れる想定（初期値は仮）。")]
-        public float[] experimentInfluences = { 0.5f, 1.0f, 1.5f };
-
-        [Tooltip("【反比例型】本番の実験で使う影響度 k の一覧（0〜1）。考え方は直線型の一覧と同じです（初期値は仮）。")]
-        public float[] hyperbolicExperimentInfluences = { 0.4f, 0.7f, 1.0f };
-
-        [Tooltip("【2次型】本番の実験で使う影響度 k の一覧（0〜1）。考え方は直線型の一覧と同じです（初期値は仮）。")]
-        public float[] quadraticExperimentInfluences = { 0.4f, 0.7f, 1.0f };
+        [Tooltip("本番の実験で使う「角速度の影響度 k」の一覧。動的制御の条件はこの数だけでき、先行研究の条件と合わせて n+1 条件になります。\nk は s-ω グラフの直線部分の傾き [1/(度/秒)] で、(1 − s_ref)/ω_std 以上にします（ω_std=60 なら 0.0075 以上）。\nk が下限のとき ω = 0 でだけ制御なし、大きいほど制御なしの範囲が広がります。評価モードで絞り込んだ3つを入れる想定（初期値は仮）。")]
+        public float[] experimentInfluences = { 0.0075f, 0.015f, 0.03f };
 
         [Header("■ 影響度候補値評価モード")]
 
-        [Tooltip("【直線型】評価モードで試す「角速度の影響度 k」の候補の一覧。")]
-        public float[] candidateInfluences = { 0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.25f };
-
-        [Tooltip("【反比例型】評価モードで試す影響度 k の候補の一覧（0〜1）。")]
-        public float[] hyperbolicCandidateInfluences = { 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f };
-
-        [Tooltip("【2次型】評価モードで試す影響度 k の候補の一覧（0〜1）。")]
-        public float[] quadraticCandidateInfluences = { 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f };
+        [Tooltip("評価モードで試す「角速度の影響度 k」の候補の一覧（どれも (1 − s_ref)/ω_std 以上）。\n初期値は、左の節点（制御なしになる角速度）が 0, 10, 15, 22.5, 30, 35, 40, 45, 50°/秒 になる値です（ω_std=60 のとき）。")]
+        public float[] candidateInfluences = { 0.0075f, 0.009f, 0.01f, 0.012f, 0.015f, 0.018f, 0.0225f, 0.03f, 0.045f };
 
         [Tooltip("候補を何周評価するか。1周の中では同じ候補は2回出ません。")]
         [Range(1, 5)]
         public int candidateRounds = 2;
-
-        [Header("■ 式の型の比較モード（直線型・反比例型・2次型を同じ k で採点する）")]
-
-        [Tooltip("比べるときの影響度 k（すべての型で同じ値を使う）。")]
-        [Range(0f, 1f)]
-        public float comparisonInfluence = 1f;
-
-        [Tooltip("3つの型を何周評価するか。1周の中では同じ型は2回出ません。")]
-        [Range(1, 5)]
-        public int comparisonRounds = 2;
 
         [Header("■ 角速度の計算")]
 
@@ -184,51 +155,21 @@ namespace DynamicHighlights
         /// <summary>s_ref：基準の傾き（先行研究の s）</summary>
         public float SRef => referenceSlope;
 
-        /// <summary>s_min：傾きの下限</summary>
-        public float SMin => slopeLowerLimit;
-
         /// <summary>L：ベジェ曲線で置き換える長さ [度]</summary>
         public float L => bezierLength;
 
         /// <summary>ω_std：標準角速度 [度/秒]</summary>
         public float OmegaStd => standardOmega;
 
-        /// <summary>指定した式で、本番の実験に使う影響度の一覧</summary>
-        public float[] ExperimentInfluencesFor(DynamicModel model)
-        {
-            switch (model)
-            {
-                case DynamicModel.Hyperbolic: return hyperbolicExperimentInfluences;
-                case DynamicModel.Quadratic: return quadraticExperimentInfluences;
-                default: return experimentInfluences;
-            }
-        }
-
-        /// <summary>指定した式で、評価モードに使う影響度の候補の一覧</summary>
-        public float[] CandidateInfluencesFor(DynamicModel model)
-        {
-            switch (model)
-            {
-                case DynamicModel.Hyperbolic: return hyperbolicCandidateInfluences;
-                case DynamicModel.Quadratic: return quadraticCandidateInfluences;
-                default: return candidateInfluences;
-            }
-        }
-
-        /// <summary>いま選んでいる式（dynamicModel）の、本番で使う影響度の一覧</summary>
-        public float[] ActiveExperimentInfluences => ExperimentInfluencesFor(dynamicModel);
-
-        /// <summary>いま選んでいる式の、影響度の候補の一覧</summary>
-        public float[] ActiveCandidateInfluences => CandidateInfluencesFor(dynamicModel);
+        /// <summary>影響度 k の下限 (1 − s_ref)/ω_std</summary>
+        public float MinInfluence => HighlightMapping.MinimumInfluence(standardOmega, referenceSlope);
 
         /// <summary>
-        /// 影響度を指定していないとき（カメラ挙動チェックなど）に使う k。その式で本番に使う k の真ん中の値です。
+        /// 影響度を指定していないとき（カメラ挙動チェックなど）に使う k。本番で使う k の真ん中の値です。
         /// </summary>
-        public float DefaultInfluenceFor(DynamicModel model)
-        {
-            float[] values = ExperimentInfluencesFor(model);
-            return values != null && values.Length > 0 ? values[values.Length / 2] : 1f;
-        }
+        public float DefaultInfluence => experimentInfluences != null && experimentInfluences.Length > 0
+            ? experimentInfluences[experimentInfluences.Length / 2]
+            : MinInfluence;
 
         /// <summary>
         /// パラメータが正しいかを調べます。問題があれば message に理由が入ります。
@@ -236,9 +177,9 @@ namespace DynamicHighlights
         public bool IsValid(out string message)
         {
             // ⓪ 傾きと角速度の設定
-            if (slopeLowerLimit > referenceSlope)
+            if (referenceSlope >= 1f)
             {
-                message = $"傾きの下限 s_min={slopeLowerLimit} は、基準の傾き s_ref={referenceSlope} 以下にしてください。";
+                message = $"基準の傾き s_ref={referenceSlope} は 1 より小さくしてください（1 だと制御がありません）。";
                 return false;
             }
             if (standardOmega <= 0f)
@@ -246,25 +187,15 @@ namespace DynamicHighlights
                 message = "標準角速度 ω_std は 0 より大きくしてください。";
                 return false;
             }
-            if (dynamicModel == DynamicModel.Hyperbolic &&
-                (referenceSlope >= 1f || slopeLowerLimit >= referenceSlope))
-            {
-                message = $"反比例型の式では、s_min={slopeLowerLimit} ＜ s_ref={referenceSlope} ＜ 1 にしてください。";
-                return false;
-            }
-            if (!AreValidInfluences(experimentInfluences, "本番で使う影響度（直線型）", float.MaxValue, out message) ||
-                !AreValidInfluences(candidateInfluences, "候補の影響度（直線型）", float.MaxValue, out message) ||
-                !AreValidInfluences(hyperbolicExperimentInfluences, "本番で使う影響度（反比例型）", 1f, out message) ||
-                !AreValidInfluences(hyperbolicCandidateInfluences, "候補の影響度（反比例型）", 1f, out message) ||
-                !AreValidInfluences(quadraticExperimentInfluences, "本番で使う影響度（2次型）", 1f, out message) ||
-                !AreValidInfluences(quadraticCandidateInfluences, "候補の影響度（2次型）", 1f, out message))
+            if (!AreValidInfluences(experimentInfluences, "本番で使う影響度", MinInfluence, out message) ||
+                !AreValidInfluences(candidateInfluences, "候補の影響度", MinInfluence, out message))
             {
                 return false;
             }
 
             // ① 基本の φ（見どころの鑑賞パターン・カメラ挙動チェック用）
-            //    実際に使う傾きで一番小さいのは下限 s_min なので、s_min で制御関数が作れるかを調べる
-            if (!HighlightMapping.Validate(highlightDirection, highlightWidth, slopeLowerLimit, bezierLength, out message))
+            //    実際に使う傾きで一番小さいのは s_ref なので、s_ref で制御関数が作れるかを調べる
+            if (!HighlightMapping.Validate(highlightDirection, highlightWidth, referenceSlope, bezierLength, out message))
             {
                 return false;
             }
@@ -273,7 +204,7 @@ namespace DynamicHighlights
             //    （φ の値によって s の下限や L の上限が変わるため、パターンごとに調べる）
             foreach (float angle in new[] { beforePatternHighlightAngle, beyondPatternHighlightAngle })
             {
-                if (!HighlightMapping.Validate(angle, highlightWidth, slopeLowerLimit, bezierLength, out string detail))
+                if (!HighlightMapping.Validate(angle, highlightWidth, referenceSlope, bezierLength, out string detail))
                 {
                     message = $"パターンの見どころの角度 {angle}° では制御関数が作れません：{detail}";
                     return false;
@@ -281,14 +212,12 @@ namespace DynamicHighlights
             }
 
             // ②' 実視線方向 r で幅を固定するモード：r 上の幅 w/s_ref で、制御関数が成り立つか
-            //     （仮想視線方向の幅は s によって変わるので、一番広い s = 1 と、一番強い s = s_min の両方を調べる）
+            //     （仮想視線方向の幅は s によって変わるので、一番広い s = 1 を調べる。s = s_ref は ①② と同じ形）
             if (widthReference == WidthReference.Real)
             {
                 foreach (float angle in new[] { highlightDirection, beforePatternHighlightAngle, beyondPatternHighlightAngle })
                 {
-                    float narrow = HighlightMapping.EffectiveWidth(widthReference, highlightWidth, referenceSlope, slopeLowerLimit);
-                    if (!HighlightMapping.Validate(angle, RealW, 1f, bezierLength, out string detail) ||
-                        !HighlightMapping.Validate(angle, narrow, slopeLowerLimit, bezierLength, out detail))
+                    if (!HighlightMapping.Validate(angle, RealW, 1f, bezierLength, out string detail))
                     {
                         message = $"w を r で固定するモード（r 上の幅 {RealW:F1}°）では、見どころの角度 {angle}° で制御関数が作れません：{detail}";
                         return false;
@@ -320,9 +249,9 @@ namespace DynamicHighlights
         }
 
         /// <summary>
-        /// 影響度の一覧が正しいか（空でなく、すべて 0 以上 max 以下で、重複がないか）を調べます。
+        /// 影響度の一覧が正しいか（空でなく、すべて下限 min 以上で、重複がないか）を調べます。
         /// </summary>
-        private static bool AreValidInfluences(float[] values, string name, float max, out string message)
+        private bool AreValidInfluences(float[] values, string name, float min, out string message)
         {
             if (values == null || values.Length == 0)
             {
@@ -331,14 +260,11 @@ namespace DynamicHighlights
             }
             for (int i = 0; i < values.Length; i++)
             {
-                if (values[i] < 0f)
+                // 小数の計算の誤差で、下限ちょうどの値がはじかれないように、わずかに余裕を持たせる
+                if (values[i] < min * 0.9999f)
                 {
-                    message = $"{name}に負の値（{values[i]}）があります。0 以上にしてください。";
-                    return false;
-                }
-                if (values[i] > max)
-                {
-                    message = $"{name}に {max} より大きい値（{values[i]}）があります。反比例型と2次型の影響度は 0〜1 にしてください。";
+                    message = $"{name}の値 {values[i]} が下限より小さいです。ω_std={standardOmega}、s_ref={referenceSlope} では " +
+                              $"{min:0.#####} 以上にしてください。";
                     return false;
                 }
                 for (int j = i + 1; j < values.Length; j++)

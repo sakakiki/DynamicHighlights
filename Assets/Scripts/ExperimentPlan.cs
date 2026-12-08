@@ -21,7 +21,7 @@
 // 【並べ方】
 //   元研究の評価1（見どころの大きさ w ごとにまとめ、その中で傾き s の順番を入れ替え）にならい、
 //   「パターンごとにまとめ、その中で全条件を続けて行う」並べ方にしています。
-//     例：見どころの鑑賞（動的 k=1 → 先行研究 → 動的 k=0.5 → …）→ 奥の鑑賞（…）→ 手前の鑑賞（…）
+//     例：見どころの鑑賞（動的 k=0.015 → 先行研究 → 動的 k=0.0075 → …）→ 奥の鑑賞（…）→ 手前の鑑賞（…）
 //   ・パターンの順番 … 被験者番号で、3パターンの並べ方6通りを順番に割り当てる
 //   ・条件の順番     … 「釣り合い型ラテン方格（Williams 法）」の表の行を、被験者番号とパターンの位置で選ぶ。
 //                       この表では、どの条件もすべての順番に同じ回数ずつ現れ、
@@ -103,9 +103,6 @@ namespace DynamicHighlights
 
         /// <summary>角速度の影響度 k（動的制御のときだけ値がある。null ならそれ以外）</summary>
         public float? Influence;
-
-        /// <summary>動的制御の式（直線型 / 反比例型 / 2次型）。試行を作ったときの設定が入る</summary>
-        public DynamicModel Model;
 
         /// <summary>見どころ範囲の幅を v と r のどちらで固定するか。試行を作ったときの設定が入る</summary>
         public WidthReference WidthReference;
@@ -243,7 +240,6 @@ namespace DynamicHighlights
                 TrialsInSet = trialsInSet,
                 Condition = condition.Condition,
                 Influence = condition.Influence,
-                Model = config.dynamicModel,
                 WidthReference = config.widthReference,
                 Pattern = pattern,
                 Side = side,
@@ -268,7 +264,7 @@ namespace DynamicHighlights
         public static List<ConditionSpec> ExperimentConditions(ExperimentConfig config)
         {
             var list = new List<ConditionSpec> { new ConditionSpec(ViewingCondition.FixedControl) };
-            foreach (float k in config.ActiveExperimentInfluences)
+            foreach (float k in config.experimentInfluences)
             {
                 list.Add(new ConditionSpec(ViewingCondition.DynamicControl, k));
             }
@@ -387,29 +383,17 @@ namespace DynamicHighlights
         }
 
         /// <summary>
-        /// 条件の名前を CSV やファイル名用の文字にします（例：Fixed、Dynamic_k0.5、反比例型は Hyperbolic_k0.5、2次型は Quadratic_k0.5）。
+        /// 条件の名前を CSV やファイル名用の文字にします（例：Fixed、Dynamic_k0.015）。
         /// </summary>
-        public static string ConditionCode(ViewingCondition condition, float? influence,
-            DynamicModel model = DynamicModel.Linear)
+        public static string ConditionCode(ViewingCondition condition, float? influence)
         {
             switch (condition)
             {
                 case ViewingCondition.NoControl: return "NoControl";
                 case ViewingCondition.FixedControl: return "Fixed";
                 default:
-                    string name = model == DynamicModel.Linear ? "Dynamic_k" : model + "_k"; // 直線型は以前からの名前
-                    return name + (influence ?? 0f).ToString("0.###", CultureInfo.InvariantCulture);
-            }
-        }
-
-        /// <summary>動的制御の式の日本語名を返します。</summary>
-        public static string DescribeModel(DynamicModel model)
-        {
-            switch (model)
-            {
-                case DynamicModel.Hyperbolic: return "反比例型";
-                case DynamicModel.Quadratic: return "2次型";
-                default: return "直線型";
+                    // k は 0.0075 のような小さい値なので、小数点以下5桁まで書く
+                    return "Dynamic_k" + (influence ?? 0f).ToString("0.#####", CultureInfo.InvariantCulture);
             }
         }
 

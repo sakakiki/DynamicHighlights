@@ -79,12 +79,9 @@ namespace DynamicHighlights.Tests
         public void 条件の名前にk値が入る()
         {
             Assert.AreEqual("Fixed", ExperimentPlan.ConditionCode(ViewingCondition.FixedControl, null));
-            Assert.AreEqual("Dynamic_k0.5", ExperimentPlan.ConditionCode(ViewingCondition.DynamicControl, 0.5f));
+            Assert.AreEqual("Dynamic_k0.0075",
+                ExperimentPlan.ConditionCode(ViewingCondition.DynamicControl, 0.0075f), "小さい k も丸めずに書く");
             Assert.AreEqual("NoControl", ExperimentPlan.ConditionCode(ViewingCondition.NoControl, null));
-            Assert.AreEqual("Hyperbolic_k0.7",
-                ExperimentPlan.ConditionCode(ViewingCondition.DynamicControl, 0.7f, DynamicModel.Hyperbolic));
-            Assert.AreEqual("Fixed",
-                ExperimentPlan.ConditionCode(ViewingCondition.FixedControl, null, DynamicModel.Hyperbolic));
         }
     }
 
@@ -252,7 +249,7 @@ namespace DynamicHighlights.Tests
         [Test]
         public void 影響度の数を変えると条件の数も変わる()
         {
-            _config.experimentInfluences = new[] { 1f, 2f };
+            _config.experimentInfluences = new[] { 0.01f, 0.02f };
             Assert.AreEqual(3, ExperimentPlan.ExperimentConditions(_config).Count, "先行研究 ＋ 動的 × 2");
         }
 
@@ -263,47 +260,14 @@ namespace DynamicHighlights.Tests
         }
 
         [Test]
-        public void 反比例型を選ぶと条件の影響度は反比例型の一覧になる()
+        public void 影響度の下限は標準角速度で変わる()
         {
-            _config.dynamicModel = DynamicModel.Hyperbolic;
+            Assert.AreEqual(0.0075f, _config.MinInfluence, 1e-6f);
             Assert.IsTrue(_config.IsValid(out string message), message);
 
-            float[] influences = ExperimentPlan.ExperimentConditions(_config)
-                .Where(c => c.Condition == ViewingCondition.DynamicControl)
-                .Select(c => c.Influence.Value).ToArray();
-            CollectionAssert.AreEqual(_config.hyperbolicExperimentInfluences, influences);
-
-            // 本番の試行には、使う式が記録される
-            Assert.IsTrue(ExperimentPlan.Build("P01", _config).All(t => t.Model == DynamicModel.Hyperbolic));
-        }
-
-        [Test]
-        public void 反比例型のおかしな設定を見つけられる()
-        {
-            _config.dynamicModel = DynamicModel.Hyperbolic;
-            _config.hyperbolicExperimentInfluences = new[] { 1.5f };
-            Assert.IsFalse(_config.IsValid(out _), "反比例型の影響度は 1 まで");
-
-            _config.hyperbolicExperimentInfluences = new[] { 1f };
-            _config.slopeLowerLimit = _config.referenceSlope;
-            Assert.IsFalse(_config.IsValid(out _), "反比例型は下限が基準より小さい必要がある");
-        }
-
-        [Test]
-        public void 二次型を選ぶと条件の影響度は2次型の一覧になる()
-        {
-            _config.dynamicModel = DynamicModel.Quadratic;
-            Assert.IsTrue(_config.IsValid(out string message), message);
-
-            float[] influences = ExperimentPlan.ExperimentConditions(_config)
-                .Where(c => c.Condition == ViewingCondition.DynamicControl)
-                .Select(c => c.Influence.Value).ToArray();
-            CollectionAssert.AreEqual(_config.quadraticExperimentInfluences, influences);
-            Assert.AreEqual("Quadratic_k1",
-                ExperimentPlan.ConditionCode(ViewingCondition.DynamicControl, 1f, DynamicModel.Quadratic));
-
-            _config.quadraticExperimentInfluences = new[] { 1.5f };
-            Assert.IsFalse(_config.IsValid(out _), "2次型の影響度は 1 まで");
+            _config.standardOmega = 40f; // 下限は 0.01125 になり、初期値の 0.0075 は使えない
+            Assert.AreEqual(0.01125f, _config.MinInfluence, 1e-6f);
+            Assert.IsFalse(_config.IsValid(out _));
         }
 
         [Test]
@@ -345,18 +309,20 @@ namespace DynamicHighlights.Tests
         [Test]
         public void 影響度と傾きのおかしな設定を見つけられる()
         {
-            _config.experimentInfluences = new[] { 1f, 1f };
+            _config.experimentInfluences = new[] { 0.02f, 0.02f };
             Assert.IsFalse(_config.IsValid(out _), "影響度が重複");
 
-            _config.experimentInfluences = new[] { -1f };
-            Assert.IsFalse(_config.IsValid(out _), "影響度が負");
+            _config.experimentInfluences = new[] { 0.005f };
+            Assert.IsFalse(_config.IsValid(out _), "影響度が下限より小さい");
 
             _config.experimentInfluences = new float[0];
             Assert.IsFalse(_config.IsValid(out _), "影響度が空");
 
-            _config.experimentInfluences = new[] { 1f };
-            _config.slopeLowerLimit = 0.7f; // 基準の傾き 0.55 より大きい
-            Assert.IsFalse(_config.IsValid(out _), "下限が基準より大きい");
+            _config.experimentInfluences = new[] { 0.02f };
+            Assert.IsTrue(_config.IsValid(out string message), message);
+
+            _config.referenceSlope = 1f;
+            Assert.IsFalse(_config.IsValid(out _), "基準の傾きが 1");
         }
     }
 }

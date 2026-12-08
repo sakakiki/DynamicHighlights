@@ -14,57 +14,25 @@ MonoBehaviour:
   m_EditorClassIdentifier: DynamicHighlights::DynamicHighlights.ExperimentConfig
   highlightDirection: 45
   highlightWidth: 20
-  bezierLength: 5
   widthReference: 0
-  dynamicModel: 0
+  bezierLength: 5
   referenceSlope: 0.55
   standardOmega: 60
-  slopeLowerLimit: 0.4
   experimentInfluences:
-  - 0.5
-  - 1
-  - 1.5
-  hyperbolicExperimentInfluences:
-  - 0.4
-  - 0.7
-  - 1
-  quadraticExperimentInfluences:
-  - 0.4
-  - 0.7
-  - 1
+  - 0.0075
+  - 0.015
+  - 0.03
   candidateInfluences:
-  - 0.25
-  - 0.5
-  - 0.75
-  - 1
-  - 1.25
-  - 1.5
-  - 1.75
-  - 2
-  - 2.25
-  hyperbolicCandidateInfluences:
-  - 0.2
-  - 0.3
-  - 0.4
-  - 0.5
-  - 0.6
-  - 0.7
-  - 0.8
-  - 0.9
-  - 1
-  quadraticCandidateInfluences:
-  - 0.2
-  - 0.3
-  - 0.4
-  - 0.5
-  - 0.6
-  - 0.7
-  - 0.8
-  - 0.9
-  - 1
+  - 0.0075
+  - 0.009
+  - 0.01
+  - 0.012
+  - 0.015
+  - 0.018
+  - 0.0225
+  - 0.03
+  - 0.045
   candidateRounds: 2
-  comparisonInfluence: 1
-  comparisonRounds: 2
   velocityFrameCount: 5
   beforePatternHighlightAngle: 60
   beforePatternObjectAngle: 30

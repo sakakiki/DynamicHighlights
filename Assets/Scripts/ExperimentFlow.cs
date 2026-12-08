@@ -92,9 +92,6 @@ namespace DynamicHighlights
         [Tooltip("標準角速度測定モード")]
         public StandardOmegaMeasurementMode measurementMode;
 
-        [Tooltip("式の型の比較モード。空のままなら、Play の開始時に自動で追加します（シーンの作り直しは不要）")]
-        public ModelComparisonMode comparisonMode;
-
         [Header("■ 被験者")]
         [Tooltip("被験者ID（例：P01）。数字の部分でパターンと条件の順番が決まります。")]
         public string participantId = "P01";
@@ -116,7 +113,7 @@ namespace DynamicHighlights
         /// <summary>動いている追加モード（無ければ null）</summary>
         public ExperimentModeBase ActiveMode => Modes.FirstOrDefault(m => m != null && m.IsActive);
 
-        private IEnumerable<ExperimentModeBase> Modes => new ExperimentModeBase[] { candidateMode, comparisonMode, measurementMode };
+        private IEnumerable<ExperimentModeBase> Modes => new ExperimentModeBase[] { candidateMode, measurementMode };
 
         private List<PlannedTrial> _trials = new List<PlannedTrial>(); // この被験者の試行の一覧
         private int _trialIndex;      // いま何番目の試行か（0 から数える）
@@ -130,13 +127,6 @@ namespace DynamicHighlights
 
         private void Start()
         {
-            // 後から増えたモードは、以前に作ったシーンには部品が無いので、ここで追加する
-            if (comparisonMode == null && candidateMode != null)
-            {
-                comparisonMode = candidateMode.gameObject.AddComponent<ModelComparisonMode>();
-                comparisonMode.flow = this;
-            }
-
             // 最初は制御なし。オブジェクトは隠しておく。
             ResetScene();
             if (headDisplay != null) headDisplay.Hide();
@@ -330,7 +320,6 @@ namespace DynamicHighlights
             Time.timeScale = 1f; // カメラ挙動チェックのスロー再生が残っていても、本番は必ず等速にする
             controller.PhiOverride = trial.HighlightYaw;
             controller.InfluenceOverride = trial.Influence;
-            controller.ModelOverride = trial.Model; // 動的制御の式（直線型 / 反比例型 / 2次型）
             controller.WidthReferenceOverride = trial.WidthReference; // 幅を v と r のどちらで固定するか
             controller.SetCondition(trial.Condition);
 
@@ -387,7 +376,6 @@ namespace DynamicHighlights
         {
             controller.PhiOverride = null;
             controller.InfluenceOverride = null;
-            controller.ModelOverride = null;
             controller.WidthReferenceOverride = null;
             controller.SetCondition(ViewingCondition.NoControl);
             foreach (TargetObject target in targets) target.SetVisible(false);
@@ -406,7 +394,7 @@ namespace DynamicHighlights
             if (condition == ViewingCondition.DynamicControl)
             {
                 // 押すたびに、本番で使う影響度の一覧の次の値にする
-                float[] values = config.ExperimentInfluencesFor(CurrentTrial.Model);
+                float[] values = config.experimentInfluences;
                 PlannedTrial now = CurrentTrial;
                 int index = now.Condition == ViewingCondition.DynamicControl && now.Influence.HasValue
                     ? System.Array.FindIndex(values, k => Mathf.Approximately(k, now.Influence.Value))
@@ -420,7 +408,7 @@ namespace DynamicHighlights
                 _trials[i].Condition = condition; // PlannedTrial は class なので、直接書き換えられる
                 _trials[i].Influence = influence;
             }
-            Debug.Log($"[ExperimentFlow] セット {setNumber} の残りの試行の条件を {DescribeCondition(condition, influence, CurrentTrial.Model)} に変更しました。");
+            Debug.Log($"[ExperimentFlow] セット {setNumber} の残りの試行の条件を {DescribeCondition(condition, influence)} に変更しました。");
         }
 
         // =================================================================
@@ -496,14 +484,14 @@ namespace DynamicHighlights
             // この被験者の順番（パターンごとに、その中の条件の順番）
             ViewingPattern[] patterns = ExperimentPlan.GetPatternOrder(participantId);
             var small = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true };
-            GUILayout.Label($"動的制御の式：{ExperimentPlan.DescribeModel(config.dynamicModel)}　" +
-                            $"{ExperimentPlan.DescribeWidthReference(config.widthReference)}（ExperimentConfig で変更）", small);
+            GUILayout.Label($"動的制御：{ExperimentPlan.DescribeWidthReference(config.widthReference)}　" +
+                            $"ω_std = {config.OmegaStd:F0}°/秒（ExperimentConfig で変更）", small);
             GUILayout.Label("順番：");
             for (int p = 0; p < patterns.Length; p++)
             {
                 ConditionSpec[] conditions = ExperimentPlan.GetConditionOrder(participantId, p, config);
                 GUILayout.Label($"　{p + 1}. {ExperimentPlan.DescribePattern(patterns[p])}：" +
-                                string.Join(" → ", conditions.Select(c => ShortCondition(c.Condition, c.Influence, config.dynamicModel))), small);
+                                string.Join(" → ", conditions.Select(c => ShortCondition(c.Condition, c.Influence))), small);
             }
             if (GUILayout.Button("実験を開始", GUILayout.Height(36))) BeginExperiment();
 
@@ -536,7 +524,7 @@ namespace DynamicHighlights
                 ? $"練習　{trial.TrialInSet}/{trial.TrialsInSet}"
                 : $"セット {trial.SetNumber}/{SetCount}　試行 {trial.TrialInSet}/{trial.TrialsInSet}");
             GUILayout.Label($"パターン：{ExperimentPlan.DescribePattern(trial.Pattern)}");
-            GUILayout.Label($"条件：{DescribeCondition(trial.Condition, trial.Influence, trial.Model)}" +
+            GUILayout.Label($"条件：{DescribeCondition(trial.Condition, trial.Influence)}" +
                             (trial.Condition == ViewingCondition.DynamicControl && trial.WidthReference == WidthReference.Real
                                 ? "（w を r で固定）" : ""));
             GUILayout.Label($"向き：{ExperimentPlan.DescribeSide(trial.Side)}　見どころ {trial.HighlightYaw:F0}°" +
@@ -575,25 +563,22 @@ namespace DynamicHighlights
             }
         }
 
-        /// <summary>条件の日本語名を、式の種類と影響度 k も付けて返します。</summary>
-        public static string DescribeCondition(ViewingCondition condition, float? influence,
-            DynamicModel model = DynamicModel.Linear)
+        /// <summary>条件の日本語名を、影響度 k も付けて返します。</summary>
+        public static string DescribeCondition(ViewingCondition condition, float? influence)
         {
             string name = DescribeCondition(condition);
-            if (condition != ViewingCondition.DynamicControl) return name;
-
-            name += $"・{ExperimentPlan.DescribeModel(model)}";
-            return influence.HasValue ? $"{name} k = {influence.Value:0.###}" : name;
+            if (condition != ViewingCondition.DynamicControl || !influence.HasValue) return name;
+            return $"{name} k = {influence.Value:0.#####}";
         }
 
         /// <summary>条件の短い名前（実験者パネルの一覧用）</summary>
-        private static string ShortCondition(ViewingCondition condition, float? influence, DynamicModel model)
+        private static string ShortCondition(ViewingCondition condition, float? influence)
         {
             switch (condition)
             {
                 case ViewingCondition.NoControl: return "通常";
                 case ViewingCondition.FixedControl: return "先行研究";
-                default: return $"動的({ExperimentPlan.DescribeModel(model)}) k={influence:0.###}";
+                default: return $"動的 k={influence:0.#####}";
             }
         }
     }

@@ -121,7 +121,7 @@ namespace DynamicHighlights.EditorTools
         {
             string device = _headPose != null && _headPose.IsHmdActive ? "HMD" : "マウス模擬";
             string state = _flow != null ? _flow.CurrentState.ToString() : "-";
-            EditorGUILayout.LabelField($"入力：{device}　　実験の状態：{state}　　φ={_controller.CurrentPhi}°  式={ExperimentPlan.DescribeModel(_controller.CurrentModel)}  w={config.W}°（いまの v 上の幅 {_controller.CurrentWidth:F1}°）  s_ref={config.SRef}  s_min={config.SMin}  ω_std={config.OmegaStd}°/s  k={_controller.CurrentInfluence:0.##}");
+            EditorGUILayout.LabelField($"入力：{device}　　実験の状態：{state}　　φ={_controller.CurrentPhi}°  w={config.W}°（いまの v 上の幅 {_controller.CurrentWidth:F1}°）  s_ref={config.SRef}  ω_std={config.OmegaStd}°/s  k={_controller.CurrentInfluence:0.#####}");
 
             if (!config.IsValid(out string message))
             {
@@ -150,33 +150,9 @@ namespace DynamicHighlights.EditorTools
                 ConditionButton("先行研究（制御一定）", ViewingCondition.FixedControl);
                 ConditionButton("動的制御（本研究）", ViewingCondition.DynamicControl);
                 EditorGUILayout.EndHorizontal();
-                DrawModelButtons();
                 DrawWidthButtons();
                 DrawInfluenceButtons(config);
             }
-        }
-
-        /// <summary>
-        /// 動的制御の「式」（直線型 / 反比例型 / 2次型）を選ぶボタンを描きます。
-        /// 式を切り替えると k の一覧も変わるので、k は「その式の既定値」に戻します。
-        /// </summary>
-        private void DrawModelButtons()
-        {
-            EditorGUILayout.BeginHorizontal();
-            GUILayout.Label("動的制御の式", GUILayout.Width(90));
-            foreach (DynamicModel model in (DynamicModel[])System.Enum.GetValues(typeof(DynamicModel)))
-            {
-                bool selected = _controller.CurrentModel == model;
-                Color previous = GUI.backgroundColor;
-                if (selected) GUI.backgroundColor = new Color(0.4f, 0.8f, 1f);
-                if (GUILayout.Button(ExperimentPlan.DescribeModel(model)) && !selected)
-                {
-                    _controller.ModelOverride = model;
-                    _controller.InfluenceOverride = null;
-                }
-                GUI.backgroundColor = previous;
-            }
-            EditorGUILayout.EndHorizontal();
         }
 
         /// <summary>
@@ -202,15 +178,16 @@ namespace DynamicHighlights.EditorTools
 
         /// <summary>
         /// 動的制御の「角速度の影響度 k」を選ぶボタンを描きます。
-        /// 本番で使う一覧と、評価モードの候補の一覧から選べます（k = 0 は先行研究と同じ）。
+        /// 本番で使う一覧と、評価モードの候補の一覧と、下限の値から選べます。
+        /// ボタンにマウスを乗せると、左の節点（これより遅いと制御なしになる角速度）が出ます。
         /// </summary>
         private void DrawInfluenceButtons(ExperimentConfig config)
         {
-            var values = new SortedSet<float> { 0f };
-            foreach (float k in config.ExperimentInfluencesFor(_controller.CurrentModel)) values.Add(k);
-            foreach (float k in config.CandidateInfluencesFor(_controller.CurrentModel)) values.Add(k);
+            var values = new SortedSet<float>(config.experimentInfluences);
+            foreach (float k in config.candidateInfluences) values.Add(k);
 
-            EditorGUILayout.LabelField("動的制御の影響度 k（0 = 先行研究と同じ）", EditorStyles.miniLabel);
+            EditorGUILayout.LabelField($"動的制御の影響度 k（下限 {config.MinInfluence:0.#####}。大きいほど制御なしになる角速度の範囲が広い）",
+                EditorStyles.miniLabel);
             EditorGUILayout.BeginHorizontal();
             int count = 0;
             foreach (float k in values)
@@ -225,7 +202,8 @@ namespace DynamicHighlights.EditorTools
                 bool selected = Mathf.Approximately(_controller.CurrentInfluence, k);
                 Color previous = GUI.backgroundColor;
                 if (selected) GUI.backgroundColor = new Color(0.4f, 0.8f, 1f);
-                if (GUILayout.Button(k.ToString("0.##")))
+                float leftNode = HighlightMapping.LeftNodeOmega(config.OmegaStd, config.SRef, k);
+                if (GUILayout.Button(new GUIContent(k.ToString("0.#####"), $"{leftNode:F1}°/秒 より遅いと制御なし")))
                 {
                     _controller.InfluenceOverride = k;
                 }
@@ -483,7 +461,7 @@ namespace DynamicHighlights.EditorTools
             }
 
             // ---- s のグラフの目盛り（0〜1）----
-            foreach (float value in new[] { 0f, config.SMin, config.SRef, 1f })
+            foreach (float value in new[] { 0f, config.SRef, 1f })
             {
                 float y = Mathf.Lerp(slopeRect.yMax, slopeRect.y, value);
                 Handles.color = new Color(1f, 1f, 1f, 0.15f);
@@ -516,7 +494,7 @@ namespace DynamicHighlights.EditorTools
 
             GUI.Label(new Rect(angleRect.x, rect.y + 2f, angleRect.width, 16f),
                 $"時間変化（ゲーム内時間で直近 {historySeconds:F0} 秒、右端がいま）　灰：r　水色：v　帯：見どころ範囲", legend);
-            GUI.Label(new Rect(slopeRect.x, slopeRect.y - 18f, slopeRect.width, 16f), "黄：傾き s（1 = 制御なし、s_ref = 先行研究、s_min = 最も強い制御）", legend);
+            GUI.Label(new Rect(slopeRect.x, slopeRect.y - 18f, slopeRect.width, 16f), "黄：傾き s（1 = 制御なし、s_ref = 先行研究と同じで最も強い制御）", legend);
         }
 
         // =================================================================

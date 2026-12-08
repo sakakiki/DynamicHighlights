@@ -35,11 +35,10 @@
 //   w   … 見どころ範囲（仮想視線方向上の幅）  → width                （単位：度）
 //   s   … 見どころ範囲内の線分の傾き          → s                    （単位なし）
 //   s_ref … 元研究の傾き（基準の傾き）          → referenceSlope
-//   s_min … s の下限（強い制御の頭打ち）        → lowerLimit
 //   L   … ベジェ曲線で置き換える長さ          → bezierLength         （単位：度。r-v グラフ上の長さ）
 //   ω   … HMD の角速度                        → omega                （単位：度/秒）
 //   ω_std … 標準角速度（ここで元研究と同じ制御）→ standardOmega      （単位：度/秒）
-//   k   … 角速度の影響度                       → influence           （単位なし）
+//   k   … 角速度の影響度（s-ω グラフの傾き）   → influence           （単位：1/(度/秒)）
 //
 // 【角度の向き】
 //   Unity では「上から見て時計回り（右を向く方向）」がヨー角のプラスです。
@@ -54,21 +53,6 @@ using UnityEngine;
 
 namespace DynamicHighlights.Core
 {
-    /// <summary>
-    /// 動的制御で「角速度 ω から傾き s を決める式」の種類です。
-    /// </summary>
-    public enum DynamicModel
-    {
-        /// <summary>直線型：s = s_ref − k(1 − s_ref)(|ω| − ω_std)/ω_std を [s_min, 1] で打ち切る</summary>
-        Linear = 0,
-
-        /// <summary>反比例型：1 から s_min へなめらかに近づく曲線と、一定値 s_ref を k の割合で混ぜる（0 ≦ k ≦ 1）</summary>
-        Hyperbolic = 1,
-
-        /// <summary>2次型：1 から ω の2乗に比例して下がる放物線と、一定値 s_ref を k の割合で混ぜ、下限 s_min で打ち切る（0 ≦ k ≦ 1）</summary>
-        Quadratic = 2,
-    }
-
     /// <summary>
     /// 見どころ範囲の幅を、どちらの視線方向で固定するかです。違いが出るのは、傾き s が変わる動的制御だけです。
     /// </summary>
@@ -335,7 +319,7 @@ namespace DynamicHighlights.Core
         //
         // 元研究は「仮想視線方向 v 上の幅 w」を固定し、実視線方向の幅は w/s です（s が小さいほど広い）。
         // 「r で固定」するモードでは、実視線方向の幅を w/s_ref（s_ref = 0.55、w = 20 なら約 36.4°）に固定します。
-        // こうすると、s = s_ref（先行研究の条件、k = 0、ω = ω_std）のときは元研究と完全に同じ形になります。
+        // こうすると、s = s_ref（先行研究の条件、動的制御の ω ≧ ω_std）のときは元研究と完全に同じ形になります。
         //
         //   実視線方向の幅 = w/s_ref（固定） → 仮想視線方向の幅 = 傾き × 実視線方向の幅 = w·s/s_ref
         //
@@ -366,158 +350,69 @@ namespace DynamicHighlights.Core
         // -----------------------------------------------------------------
 
         /// <summary>
-        /// 角速度 ω から見どころ範囲内の傾き s を計算します（動的制御）。
+        /// 角速度 ω から見どころ範囲内の傾き s を計算します（動的制御）。節点が2つある折れ線です。
         /// <para>
-        ///   s(ω) = s_ref − k·(1 − s_ref)·(|ω| − ω_std) / ω_std 　を [s_min, 1] の範囲に収める
+        ///   s = 1                     （ω ≦ ω₀ + (s₀ − 1)/k）　… 制御なし<br/>
+        ///   s = s₀ − k(ω − ω₀)        （ω₀ + (s₀ − 1)/k ＜ ω ＜ ω₀） … 直線でつなぐ<br/>
+        ///   s = s₀                    （ω₀ ≦ ω）　… 元研究と同じ制御
         /// </para>
         /// <para>
-        /// ・|ω| = ω_std（標準角速度）… k がいくつでも s = s_ref。元研究と同じ強さの制御。<br/>
-        /// ・|ω| ＜ ω_std（ゆっくり） … s ＞ s_ref。制御が弱くなる。<br/>
-        /// ・|ω| ＞ ω_std（速い）     … s ＜ s_ref。制御が強くなる（s_min で頭打ち）。<br/>
-        /// ・k = 0                    … どの ω でも s = s_ref。元研究（制御一定）と完全に一致。<br/>
-        /// ・k が大きいほど、角速度が変わったときの s の変化が大きい。
+        /// 式の記号と変数の対応：ω₀ = 標準角速度（standardOmega）、s₀ = 基準の傾き（referenceSlope）、
+        /// k = 角速度の影響度（influence）。k は直線部分の傾きそのもので、単位は 1/(度/秒) です。
         /// </para>
         /// <para>
-        /// ω = 0 で制御オフ（s = 1）とは決め打ちしていません。k = 1 のときは ω = 0 でちょうど s = 1 になり、
-        /// k ＜ 1 なら止まっていても弱い制御が残り、k ＞ 1 なら ω_std より手前で s = 1 に達します。
+        /// 節点（折れ曲がる点）は2つあります。<br/>
+        /// ・右の節点 ω = ω₀ … ここより速いと s = s₀ のまま（元研究より強くはしない）<br/>
+        /// ・左の節点 ω = ω₀ − (1 − s₀)/k … ここより遅いと s = 1（制御なし）。<see cref="LeftNodeOmega"/>
         /// </para>
         /// <para>
-        /// 例（s_ref = 0.55、ω_std = 60、s_min = 0.40）：
-        ///   k = 0.5 … ω=0 → 0.775、ω=60 → 0.55、ω=120 → 0.40（頭打ち）
-        ///   k = 1   … ω=0 → 1.0  、ω=60 → 0.55、ω=90  → 0.40（頭打ち）
+        /// k には下限 (1 − s₀)/ω₀ があります（<see cref="MinimumInfluence"/>）。下限のとき左の節点は ω = 0
+        /// （s 軸の上）に来ます。下限より小さい k を渡すと、下限の値として計算します。
+        /// k を大きくするほど左の節点が ω₀ に近づき、ω₀ を境に制御を切り替える形に近づきます。
+        /// </para>
+        /// <para>
+        /// 例（s₀ = 0.55、ω₀ = 60、下限は k = 0.0075）：
+        ///   k = 0.0075 … 左の節点 0　 → ω=0 → 1.0、ω=30 → 0.775、ω=60 以上 → 0.55
+        ///   k = 0.015  … 左の節点 30  → ω=0〜30 → 1.0、ω=45 → 0.775、ω=60 以上 → 0.55
         /// </para>
         /// </summary>
         /// <param name="omega">角速度 ω [度/秒]（符号はどちらでもよい。内部で絶対値を使う）</param>
-        /// <param name="standardOmega">標準角速度 ω_std [度/秒]</param>
-        /// <param name="referenceSlope">基準の傾き s_ref（元研究の s）</param>
-        /// <param name="influence">角速度の影響度 k（0 以上）</param>
-        /// <param name="lowerLimit">s の下限 s_min</param>
-        public static float SlopeFromOmega(float omega, float standardOmega, float referenceSlope,
-            float influence, float lowerLimit)
+        /// <param name="standardOmega">標準角速度 ω₀ [度/秒]</param>
+        /// <param name="referenceSlope">基準の傾き s₀（元研究の s）</param>
+        /// <param name="influence">角速度の影響度 k [1/(度/秒)]</param>
+        public static float SlopeFromOmega(float omega, float standardOmega, float referenceSlope, float influence)
         {
-            // 標準角速度が正しくないとき（0 以下）は、基準の傾きをそのまま使う
-            if (standardOmega <= 0f) return referenceSlope;
+            // 式が作れない設定（ω₀ ≦ 0、s₀ ≧ 1）のときは、基準の傾きをそのまま使う
+            if (standardOmega <= 0f || referenceSlope >= 1f) return referenceSlope;
 
             float absOmega = Mathf.Abs(omega);
-            float s = referenceSlope - influence * (1f - referenceSlope) * (absOmega - standardOmega) / standardOmega;
 
-            // s は 1（制御なし）を超えず、下限 s_min より小さくならないようにする（頭打ち）
-            return Mathf.Clamp(s, lowerLimit, 1f);
+            // 右の節点より速い側：元研究と同じ
+            if (absOmega >= standardOmega) return referenceSlope;
+
+            // k は下限より小さくしない（左の節点が必ず ω ≧ 0 にできるようにする）
+            float k = Mathf.Max(influence, MinimumInfluence(standardOmega, referenceSlope));
+
+            // 直線部分 s = s₀ − k(ω − ω₀)。左の節点より遅い側では 1 を超えるので、1 で打ち切る
+            return Mathf.Min(1f, referenceSlope - k * (absOmega - standardOmega));
         }
 
         /// <summary>
-        /// 角速度 ω から傾き s を計算します（反比例型の動的制御）。
-        /// <para>
-        ///   p(x) = k·( ω₀(s₀ − s_s)(s_s − 1) / ( |x|(s₀ − 1) − ω₀(s₀ − s_s) ) + s_s ) + (1 − k)·s₀
-        /// </para>
-        /// <para>
-        /// 式の記号と変数の対応：x = ω（omega）、ω₀ = 標準角速度（standardOmega）、
-        /// s₀ = 基準の傾き（referenceSlope）、s_s = 傾きの最小値（lowerLimit）、k = 制御の影響度（influence）。
-        /// </para>
-        /// <para>
-        /// 括弧の中の曲線 f(x) は、x = 0 で 1（制御なし）、x = ω₀ で s₀、x → ∞ で s_s に近づく、
-        /// なめらかな反比例の形です。p(x) は、この曲線と一定値 s₀ を k : (1 − k) の割合で混ぜたものです。<br/>
-        /// ・|ω| = ω₀ … k がいくつでも s = s₀（元研究と同じ）<br/>
-        /// ・k = 0    … どの ω でも s = s₀（元研究と完全に一致）<br/>
-        /// ・ω = 0    … s = s₀ + k(1 − s₀)（k = 1 のときだけ制御なし）<br/>
-        /// ・ω → ∞    … s = s₀ − k(s₀ − s_s)（k = 1 でも s_s には「近づくだけ」で届かない）
-        /// </para>
-        /// <para>
-        /// 直線型（SlopeFromOmega）と違い、0 ≦ k ≦ 1 なら計算結果は必ず [s_s, 1] に収まるので、
-        /// 途中で打ち切る（頭打ちにする）必要がありません。k は 0〜1 の範囲で使います。
-        /// 分母は s₀ ＜ 1、s_s ＜ s₀、ω₀ ＞ 0 なら必ず負になるので、0 で割ることはありません。
-        /// </para>
-        /// <para>
-        /// 例（s₀ = 0.55、ω₀ = 60、s_s = 0.40、k = 1）：
-        ///   ω=0 → 1.0、ω=30 → 0.64、ω=60 → 0.55、ω=120 → 0.486、ω=300 → 0.438
-        /// </para>
+        /// 影響度 k の下限 (1 − s₀)/ω₀ を返します。直線部分が ω = 0 でちょうど s = 1 になる k です。
         /// </summary>
-        /// <param name="omega">角速度 ω [度/秒]（符号はどちらでもよい。内部で絶対値を使う）</param>
-        /// <param name="standardOmega">標準角速度 ω₀ [度/秒]</param>
-        /// <param name="referenceSlope">基準の傾き s₀（元研究の s）</param>
-        /// <param name="influence">制御の影響度 k（0〜1。範囲外は 0〜1 に直して使う）</param>
-        /// <param name="lowerLimit">傾きの最小値 s_s</param>
-        public static float SlopeFromOmegaHyperbolic(float omega, float standardOmega, float referenceSlope,
-            float influence, float lowerLimit)
+        public static float MinimumInfluence(float standardOmega, float referenceSlope)
         {
-            // 式が成り立たない設定（ω₀ ≦ 0、s₀ ≧ 1、s_s ≧ s₀）のときは、基準の傾きをそのまま使う
-            // （s_s = s₀ だと ω = 0 で「0 ÷ 0」になってしまう）
-            float gap = referenceSlope - lowerLimit; // s₀ − s_s
-            if (standardOmega <= 0f || referenceSlope >= 1f || gap <= Epsilon) return referenceSlope;
-
-            // k が 1 を超えると s が 1 より大きくなったり s_s より小さくなったりするので、0〜1 に収める
-            float k = Mathf.Clamp01(influence);
-            float x = Mathf.Abs(omega);
-
-            // 曲線 f(x) = ω₀(s₀ − s_s)(s_s − 1) / ( x(s₀ − 1) − ω₀(s₀ − s_s) ) + s_s
-            float curve = standardOmega * gap * (lowerLimit - 1f)
-                          / (x * (referenceSlope - 1f) - standardOmega * gap)
-                          + lowerLimit;
-
-            // p(x) = k·f(x) + (1 − k)·s₀
-            return k * curve + (1f - k) * referenceSlope;
+            return standardOmega > 0f ? Mathf.Max(0f, 1f - referenceSlope) / standardOmega : 0f;
         }
 
         /// <summary>
-        /// 角速度 ω から傾き s を計算します（2次型の動的制御）。
-        /// <para>
-        ///   c(x) = k·( (s₀ − 1)/ω₀² · x² + 1 ) + (1 − k)·s₀ 　を [s_s, 1] の範囲に収める
-        /// </para>
-        /// <para>
-        /// 式の記号と変数の対応は反比例型と同じです（x = ω、ω₀ = 標準角速度、s₀ = 基準の傾き、k = 影響度）。
-        /// 提示された式の左辺 c(x) は「傾き s」のことです（このプログラムの「制御強度 c」とは別のものです）。
-        /// </para>
-        /// <para>
-        /// ・|ω| = ω₀ … k がいくつでも s = s₀（元研究と同じ）<br/>
-        /// ・k = 0    … どの ω でも s = s₀（元研究と完全に一致）<br/>
-        /// ・ω = 0    … s = s₀ + k(1 − s₀)。止まっている付近では傾きがほとんど変わらない（放物線の頂点）<br/>
-        /// ・速い側   … 急に下がる。式のままだと下がり続けて 0 や負になる（k = 1、s₀ = 0.55、ω₀ = 60 では
-        ///              約 89°/秒 で 0）ので、下限 s_s で打ち切る。この打ち切りは提示された式に追加したものです。
-        /// </para>
-        /// <para>
-        /// 例（s₀ = 0.55、ω₀ = 60、s_s = 0.40、k = 1）：
-        ///   ω=0 → 1.0、ω=30 → 0.888、ω=60 → 0.55、ω=69.3 以上 → 0.40
-        /// </para>
+        /// 左の節点の角速度 ω₀ + (s₀ − 1)/k [度/秒] を返します。これより遅いと制御なし（s = 1）です。
         /// </summary>
-        /// <param name="omega">角速度 ω [度/秒]（符号はどちらでもよい。内部で絶対値を使う）</param>
-        /// <param name="standardOmega">標準角速度 ω₀ [度/秒]</param>
-        /// <param name="referenceSlope">基準の傾き s₀（元研究の s）</param>
-        /// <param name="influence">制御の影響度 k（0〜1。範囲外は 0〜1 に直して使う）</param>
-        /// <param name="lowerLimit">傾きの最小値 s_s</param>
-        public static float SlopeFromOmegaQuadratic(float omega, float standardOmega, float referenceSlope,
-            float influence, float lowerLimit)
+        public static float LeftNodeOmega(float standardOmega, float referenceSlope, float influence)
         {
-            if (standardOmega <= 0f) return referenceSlope;
-
-            // k は「放物線」と「一定値 s₀」を混ぜる割合なので 0〜1 に収める
-            float k = Mathf.Clamp01(influence);
-            float ratio = Mathf.Abs(omega) / standardOmega; // x / ω₀
-
-            // 放物線 g(x) = (s₀ − 1)·(x/ω₀)² + 1 ：x = 0 で 1、x = ω₀ で s₀
-            float curve = (referenceSlope - 1f) * ratio * ratio + 1f;
-
-            // c(x) = k·g(x) + (1 − k)·s₀
-            float s = k * curve + (1f - k) * referenceSlope;
-
-            // 速い側は下がり続けるので、直線型と同じく [s_min, 1] に収める
-            return Mathf.Clamp(s, lowerLimit, 1f);
-        }
-
-        /// <summary>
-        /// 指定した式（直線型 / 反比例型 / 2次型）で、角速度 ω から傾き s を計算します。引数の意味はどの式でも共通です。
-        /// </summary>
-        public static float DynamicSlope(DynamicModel model, float omega, float standardOmega, float referenceSlope,
-            float influence, float lowerLimit)
-        {
-            switch (model)
-            {
-                case DynamicModel.Hyperbolic:
-                    return SlopeFromOmegaHyperbolic(omega, standardOmega, referenceSlope, influence, lowerLimit);
-                case DynamicModel.Quadratic:
-                    return SlopeFromOmegaQuadratic(omega, standardOmega, referenceSlope, influence, lowerLimit);
-                default:
-                    return SlopeFromOmega(omega, standardOmega, referenceSlope, influence, lowerLimit);
-            }
+            float k = Mathf.Max(influence, MinimumInfluence(standardOmega, referenceSlope));
+            if (k <= 0f) return 0f;
+            return Mathf.Max(0f, standardOmega - (1f - referenceSlope) / k);
         }
 
         /// <summary>
@@ -525,7 +420,6 @@ namespace DynamicHighlights.Core
         /// <para>
         ///   c = 0 … 制御なし（s = 1）
         ///   c = 1 … 元にした研究と同じ強さ（s = s_ref）
-        ///   c ＞ 1 … 元にした研究より強い制御（速く回しているとき）
         /// スライドの「視線方向制御の影響の強さ」を一言で表すための用語として使えます。
         /// </para>
         /// </summary>
@@ -557,7 +451,7 @@ namespace DynamicHighlights.Core
 
         /// <summary>
         /// パラメータの組み合わせが正しいかを調べます。
-        /// 傾き s0 には、実際に使う中で一番小さい傾き（動的制御の下限 s_min）を渡してください。
+        /// 傾き s0 には、実際に使う中で一番小さい傾き（s_ref）を渡してください。
         /// </summary>
         /// <param name="bezierLength">ベジェ曲線で置き換える長さ L</param>
         /// <param name="message">問題がある場合、その理由（日本語）。問題なければ空文字。</param>

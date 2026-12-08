@@ -107,22 +107,13 @@ namespace DynamicHighlights
         // 「A ?? B」は「A が null でなければ A、null なら B」という意味の書き方です。
 
         /// <summary>
-        /// 動的制御の式（直線型 / 反比例型）を一時的に変えるための上書き値。
-        /// null なら設定ファイルの式（dynamicModel）を使います。考え方は PhiOverride と同じです。
-        /// </summary>
-        public DynamicModel? ModelOverride { get; set; }
-
-        /// <summary>いま使っている動的制御の式</summary>
-        public DynamicModel CurrentModel => ModelOverride ?? (config != null ? config.dynamicModel : DynamicModel.Linear);
-
-        /// <summary>
         /// 試行ごとに「角速度の影響度 k」を変えるための上書き値。動的制御のときだけ使います。
         /// null なら設定ファイルの値（本番で使う k の真ん中）を使います。考え方は PhiOverride と同じです。
         /// </summary>
         public float? InfluenceOverride { get; set; }
 
         /// <summary>いま使っている角速度の影響度 k</summary>
-        public float CurrentInfluence => InfluenceOverride ?? (config != null ? config.DefaultInfluenceFor(CurrentModel) : 1f);
+        public float CurrentInfluence => InfluenceOverride ?? (config != null ? config.DefaultInfluence : 0f);
 
         /// <summary>
         /// 見どころ範囲の幅を v と r のどちらで固定するかを、一時的に変えるための上書き値。
@@ -339,10 +330,8 @@ namespace DynamicHighlights
                 case ViewingCondition.FixedControl:
                     return config.SRef; // 元にした研究：常に s_ref
                 case ViewingCondition.DynamicControl:
-                    // 標準角速度 ω_std で元研究と同じ。影響度 k が大きいほど、角速度で s が大きく変わる
-                    // どの式を使うか（直線型 / 反比例型）は CurrentModel で決まる
-                    return HighlightMapping.DynamicSlope(
-                        CurrentModel, omega, config.OmegaStd, config.SRef, CurrentInfluence, config.SMin);
+                    // 標準角速度 ω_std 以上では元研究と同じ（s_ref）。遅いと弱くなり、左の節点より遅いと制御なし
+                    return HighlightMapping.SlopeFromOmega(omega, config.OmegaStd, config.SRef, CurrentInfluence);
                 default:
                     return 1f;
             }

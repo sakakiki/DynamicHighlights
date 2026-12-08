@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 <!--
   =====================================================================
-  GeoGebra で「視界が頭と逆に動く（ω_r・ω_v < 0）領域」を見るためのファイル
+  GeoGebra（関数グラフ）で「視界が頭と逆に動く（ω_r・ω_v < 0）領域」を見るためのファイル
   =====================================================================
   【使い方】
     このファイルをダブルクリックしてブラウザで開きます（インターネット接続が必要。
     GeoGebra の本体を geogebra.org から読み込むためです）。数秒待つと図ができます。
-    右上のメニューから「名前を付けて保存」すれば、.ggb ファイルにもできます。
+    左上のメニューから保存すれば、.ggb ファイルにもできます。
 
   【図の見方】
     横軸 α … 頭の速さの変化（角加速度）[度/秒²]。右が加速、左が減速
@@ -59,11 +59,17 @@
       // ---- G = (∂F/∂s)/(∂F/∂r)。制御が変化する範囲の外では定義しない ----
       'Gv(x) = If(ω > wL && ω < wstd, If(0 < x < phi - h, -x (wid / 2) / (s^2 (phi - h)), phi - h <= x <= phi + h, (x - phi) / s, phi + h < x < 90, (90 - x) (wid / 2) / (s^2 (90 - phi - h))))',
       'Gr(x) = If(ω > wL && ω < wstd, If(0 < x < phi - H, -x H / (phi - s H), phi - H <= x <= phi + H, (x - phi) / s, phi + H < x < 90, (90 - x) H / (90 - phi - s H)))',
-      // ---- 反転する領域（境界 α = ω / (k G) の点を並べた多角形） ----
-      'V1 = Polygon(Join({Sequence((Min(ω / (k Gv(r)), 800), r), r, phi + 0.25, 89.75, 0.5), {(800, 89.75), (800, phi + 0.25)}}))',
-      'V2 = Polygon(Join({Sequence((Max(ω / (k Gv(r)), -800), r), r, 0.25, phi - 0.25, 0.5), {(-800, phi - 0.25), (-800, 0.25)}}))',
-      'R1 = Polygon(Join({Sequence((Min(ω / (k Gr(r)), 800), r), r, phi + 0.25, 89.75, 0.5), {(800, 89.75), (800, phi + 0.25)}}))',
-      'R2 = Polygon(Join({Sequence((Max(ω / (k Gr(r)), -800), r), r, 0.25, phi - 0.25, 0.5), {(-800, phi - 0.25), (-800, 0.25)}}))',
+      // ---- 反転する領域（不等式。x が α、y が r） ----
+      'm = If(s < 1 && ω < wstd, ω / k)',   // 反転が起きない ω では定義しない
+      'V1: y > phi + s m / x && y < 90 - m s^2 (90 - phi - h) / (wid x / 2) && x > 0',
+      'V2: y > -m s^2 (phi - h) / (wid x / 2) && y < phi + s m / x && x < 0',
+      // r で固定の方は、境界の式が途中で切り替わるので2つずつに分ける（xp・xn が切り替わる α）
+      'xp = m (90 - phi - s H) / (H (90 - phi - H))',
+      'xn = -m (phi - s H) / (H (phi - H))',
+      'R1: y > phi + s m / x && y < 90 - m (90 - phi - s H) / (H x) && x > xp',
+      'R2: y > phi + s m / x && y < phi + H && x > 0 && x <= xp',
+      'R3: y > -m (phi - s H) / (H x) && y < phi + s m / x && x < xn',
+      'R4: y > phi - H && y < phi + s m / x && x < 0 && x >= xn',
       // ---- 塗られる割合 [%]（α が −A〜+A、r が 0〜90 の長方形に対して） ----
       'fv(x) = If(k A abs(Gv(x)) > ω, A - ω / (k abs(Gv(x))), 0)',
       'fr(x) = If(k A abs(Gr(x)) > ω, A - ω / (k abs(Gr(x))), 0)',
@@ -87,12 +93,15 @@
         if (name in INITIAL) api.setValue(name, INITIAL[name]);
       }
       for (const name of ['Gv', 'Gr', 'fv', 'fr']) api.setVisible(name, false);
-      for (const name of ['V1', 'V2']) api.setColor(name, 42, 120, 214);
-      for (const name of ['R1', 'R2']) api.setColor(name, 235, 104, 52);
-      for (const name of ['V1', 'V2', 'R1', 'R2']) {
+      const regions = ['V1', 'V2', 'R1', 'R2', 'R3', 'R4'];
+      for (const name of regions) {
+        if (name[0] === 'V') api.setColor(name, 42, 120, 214);
+        else api.setColor(name, 235, 104, 52);
         api.setFilling(name, 0.3);
+        api.setLineThickness(name, 0); // 境界の点線を消す（不等式の片側ずつの線が余分に出るため）
         api.setLabelVisible(name, false);
       }
+      api.setRounding('3');
       api.setCoordSystem(-850, 850, -5, 95);
       api.setAxisLabels(1, 'α', 'r');
       return failed;
@@ -114,7 +123,7 @@
 
     window.addEventListener('load', () => {
       new GGBApplet({
-        appName: 'classic',
+        appName: 'graphing',        // GeoGebra の「関数グラフ」
         width: window.innerWidth,
         height: window.innerHeight - 64, // 上の説明文（2行分）を引く
         perspective: 'AG',          // 数式の一覧とグラフ

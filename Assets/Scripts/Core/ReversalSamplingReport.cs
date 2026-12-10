@@ -235,7 +235,8 @@ namespace DynamicHighlights.Core
              .Append(",omega0:").Append(F(settings.StandardOmega, "0.###"))
              .Append(",N:").Append(settings.FrameCount)
              .Append(",dt:").Append(F(settings.TimeStep, "0.##########"))
-             .Append(",leadIn:").Append(F(settings.LeadIn, "0.###"))
+             .Append(",leadIn:").Append(F(settings.LeadIn, "0.##########"))
+             .Append(",leadInFrames:").Append(settings.LeadInFrames)
              .Append("},conditions:[");
             for (int c = 0; c < conditions.Count; c++)
             {
@@ -387,7 +388,7 @@ svg .faded { opacity: 0.35; }
 <li>仮想の時刻 t = 0, Δt, 2Δt, … で仮想の頭の向き r を作り、本番と同じ計算（5フレーム平均の ω → 傾き s → 幅 → ベジェ込みの写像 v）に通しました。実機は使っていません。</li>
 <li>各フレームで Δr = rₙ − rₙ₋₁、Δv = vₙ − vₙ₋₁ を求め、<b>Δr·Δv &lt; 0</b>（頭と視界が逆向きに動いた）のフレームを数えました。頭が止まっているフレーム（Δr = 0）は数えません。</li>
 <li>動きはどれも、その領域の端から端まで動きます。定速は同じ速さのまま、加速は止まった状態から ω_max まで、減速は ω_max から止まるまで、一定の角加速度 α で動きます。</li>
-<li>領域に入る前に <span id='leadin'></span> 秒の助走を計算し、5フレーム平均を安定させています（グラフの灰色の部分。数えません）。</li>
+<li>ω は直近5フレームの速さの平均なので、計算の最初のフレームは過去のデータが無く ω = 0 になります。そこで、領域に入る前から同じ動きを <span id='leadin'></span> 計算し、領域に入る時点で平均がそろうようにしています（助走。グラフの灰色の部分で、数えません）。グラフでは、ω がまだ計算できない最初の1フレームを省いています。</li>
 <li><b>理論での予想</b>：s の変化による項は k·α に比例するので、定速（α = 0）では反転しません。
 右向きでは、手前で減速、奥で加速、見どころの奥側で加速・手前側で減速のときに反転が起こりえます。左向きでは加速と減速が入れ替わります。
 ただし「起こりうる」は、α が十分大きいときに限ります。</li>
@@ -500,7 +501,7 @@ const DATA = /*DATA*/;
     'φ = ' + S.phi + '°、w = ' + S.width + '°、L = ' + S.L + '、s₀ = ' + S.s0 + '、ω₀ = ' + S.omega0 + '°/秒、ω の平均 N = ' + S.N +
     ' フレーム、Δt = 1/' + Math.round(1 / S.dt) + ' 秒（' + (S.dt * 1000).toFixed(1) + ' ms）。条件 ' + DATA.conditions.length +
     ' × 領域 ' + DATA.regions.length + ' × 向き 2 × 動き ' + DATA.motions.length + ' = ' + DATA.runs.length + ' 回の計算。';
-  document.getElementById('leadin').textContent = S.leadIn;
+  document.getElementById('leadin').textContent = S.leadInFrames + ' フレーム（約 ' + S.leadIn.toFixed(3) + ' 秒）';
 
   // ---------- 一覧（ヒートマップの表） ----------
   function buildHeat() {
@@ -623,14 +624,16 @@ const DATA = /*DATA*/;
     html('span', null, ' / ' + run.n + '　逆向きの |Δv| の合計 ' + fmt(run.bsum, 4) + '°・最大 ' + fmt(run.bmax, 4) + '°・連続の最長 ' + run.run + ' フレーム', info);
 
     timeCharts = [];
-    const xr = [0, tEnd];
-    function lead(f) { el('rect', { x: f.x(0), y: f.m.t, width: Math.max(0, f.x(S.leadIn) - f.x(0)), height: f.H - f.m.t - f.m.b, class: 'lead' }, f.plot); }
+    // 最初のフレームは、過去のデータが無いので ω = 0 になり、s と v も本来の値ではない。
+    // そのため、グラフは 2 フレーム目（番号 1）から描く。
+    const xr = [t[1], tEnd];
+    function lead(f) { el('rect', { x: f.x(t[1]), y: f.m.t, width: Math.max(0, f.x(S.leadIn) - f.x(t[1])), height: f.H - f.m.t - f.m.b, class: 'lead' }, f.plot); }
 
     // r と v
-    const f1 = frame('chartRV', 240, xr, extent([run.r, run.v], 0.06), '時刻 t [秒]', '角度 [度]');
+    const f1 = frame('chartRV', 240, xr, extent([run.r.slice(1), run.v.slice(1)], 0.06), '時刻 t [秒]', '角度 [度]');
     lead(f1);
-    path(f1, t, run.r, 0, 'ln s1');
-    path(f1, t, run.v, 0, 'ln s2');
+    path(f1, t, run.r, 1, 'ln s1');
+    path(f1, t, run.v, 1, 'ln s2');
     run.v.forEach((v, i) => { if (rev[i]) el('circle', { cx: f1.x(t[i]), cy: f1.y(v), r: 4, class: 'rev' }, f1.plot); });
     timeCharts.push(f1);
 
@@ -651,7 +654,7 @@ const DATA = /*DATA*/;
 
     // |ω|
     const absW = run.w.map(Math.abs);
-    const wr = extent([absW, [0, S.omega0 * 1.1]], 0.05);
+    const wr = extent([absW.slice(1), [0, S.omega0 * 1.1]], 0.05);
     const f3 = frame('chartW', 170, xr, wr, '時刻 t [秒]', '|ω| [度/秒]');
     lead(f3);
     if (cond.dynamic) {
@@ -662,13 +665,13 @@ const DATA = /*DATA*/;
         text('text', { x: top ? f3.W - f3.m.r - 4 : f3.m.l + 4, y: f3.y(v) + (top ? -4 : 12), 'text-anchor': top ? 'end' : 'start' }, (top ? 'ω₀ ' : 'ω_L ') + v, f3.plot);
       });
     }
-    path(f3, t, absW, 0, 'ln s1');
+    path(f3, t, absW, 1, 'ln s1');
     timeCharts.push(f3);
 
     // s
-    const f4 = frame('chartS', 170, xr, [Math.min(S.s0, ...run.s) - 0.05, 1.05], '時刻 t [秒]', '傾き s');
+    const f4 = frame('chartS', 170, xr, [Math.min(S.s0, ...run.s.slice(1)) - 0.05, 1.05], '時刻 t [秒]', '傾き s');
     lead(f4);
-    path(f4, t, run.s, 0, 'ln s1');
+    path(f4, t, run.s, 1, 'ln s1');
     timeCharts.push(f4);
 
     // 時間のグラフの十字線とツールチップ
@@ -678,7 +681,7 @@ const DATA = /*DATA*/;
         const rect = f.svg.getBoundingClientRect();
         const px = ev.clientX - rect.left;
         const tv = f.xr[0] + (px - f.m.l) / (f.W - f.m.l - f.m.r) * (f.xr[1] - f.xr[0]);
-        const i = Math.max(0, Math.min(n - 1, Math.round(tv / S.dt)));
+        const i = Math.max(1, Math.min(n - 1, Math.round(tv / S.dt)));
         timeCharts.forEach(g => { g.cross.setAttribute('x1', g.x(t[i])); g.cross.setAttribute('x2', g.x(t[i])); g.cross.setAttribute('visibility', 'visible'); });
         showTip(ev, 'フレーム ' + i + (i < run.e ? '（助走）' : '') + (rev[i] ? '　反転' : ''), [
           ['t', fmt(t[i], 4) + ' 秒'], ['r', fmt(run.r[i], 3) + '°'], ['v', fmt(run.v[i], 3) + '°'],

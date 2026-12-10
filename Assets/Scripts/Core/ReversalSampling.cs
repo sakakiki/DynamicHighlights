@@ -108,7 +108,18 @@ namespace DynamicHighlights.Core
         public float StandardOmega = 45f;  // 標準角速度 ω₀ [度/秒]
         public int FrameCount = 5;         // ω の平均に使うフレーム数 N
         public double TimeStep = 1.0 / 90.0; // 時刻ステップ Δt [秒]（90Hz）
-        public double LeadIn = 0.5;        // 領域に入る前の助走の時間 [秒]（5フレーム平均を安定させる）
+        /// <summary>
+        /// 領域に入る前の助走のフレーム数（N + 1）。
+        /// <para>
+        /// ω は直近 N フレームの速さの平均なので、計算を始めた最初のフレームは ω = 0（過去のデータが無い）になります。
+        /// いきなり領域の中から始めると、動きと関係なく s と v が急に変わってしまうので、領域に入る前から同じ動きを計算しておきます。
+        /// 1フレーム目（位置を記録するだけ）＋ 速さ N 個分 ＝ N + 1 フレームあれば、領域に入る時点で平均がそろいます。
+        /// </para>
+        /// </summary>
+        public int LeadInFrames => FrameCount + 1;
+
+        /// <summary>助走の時間 [秒]（助走のフレーム数 × Δt）</summary>
+        public double LeadIn => LeadInFrames * TimeStep;
     }
 
     /// <summary>1回の計算で使う、頭の動きです。</summary>
@@ -257,7 +268,7 @@ namespace DynamicHighlights.Core
         /// 仮想の頭の動きを、本番と同じ計算に通して、フレームごとの記録を返します。
         /// <para>
         /// 時刻は助走の始まりを 0 として、0, Δt, 2Δt, … と進めます。
-        /// 領域に入る時刻は t = 助走の時間（0.5 秒）です。動きが終わる時刻（領域の反対の端に着く時刻）を
+        /// 領域に入る時刻は t = 助走の時間（N + 1 フレーム。N = 5、90Hz なら 6 フレーム ≈ 0.067 秒）です。動きが終わる時刻（領域の反対の端に着く時刻）を
         /// 超えない最後のフレームまで計算します。
         /// </para>
         /// </summary>

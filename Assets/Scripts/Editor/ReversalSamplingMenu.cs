@@ -9,7 +9,7 @@
 //
 // 【使う値】
 //   設定ファイル（ExperimentConfig）の φ, w, L, s₀, ω₀, N と、本番で使う影響度 k の一覧を使います。
-//   時刻ステップ Δt は 1/90 秒（90Hz）、助走は 0.5 秒です（Core/ReversalSampling.cs の SamplingSettings）。
+//   時刻ステップ Δt は 1/90 秒（90Hz）、助走は N + 1 フレーム（6 フレーム）です（Core/ReversalSampling.cs の SamplingSettings）。
 //
 // 【他のファイルとの関係】
 //   計算と書き出しは Core/ReversalSampling.cs と Core/ReversalSamplingReport.cs が行います。

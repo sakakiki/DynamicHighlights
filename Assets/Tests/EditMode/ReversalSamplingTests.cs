@@ -86,6 +86,25 @@ namespace DynamicHighlights.Tests
         }
 
         [Test]
+        public void 助走はNプラス1フレームで領域に入る時点で平均がそろう()
+        {
+            var settings = new SamplingSettings();
+            Assert.AreEqual(settings.FrameCount + 1, settings.LeadInFrames);
+            Assert.AreEqual(6.0 / 90.0, settings.LeadIn, 1e-12);
+
+            // 定速 30°/秒：領域に入るフレーム（番号 N+1）で ω はちょうど 30°/秒、s も本来の値になっている
+            var condition = SamplingCondition.DynamicControl(0.02f, WidthReference.Virtual);
+            var motion = new SamplingMotion(MotionKind.Constant, 30f, Near, TurnDirection.Right);
+            List<SamplingFrame> frames = ReversalSampling.Simulate(settings, condition, motion);
+            SamplingFrame entry = frames[settings.LeadInFrames];
+            Assert.IsFalse(entry.Evaluated);          // 入った瞬間の変化は数えない
+            Assert.IsTrue(frames[settings.LeadInFrames + 1].Evaluated);
+            Assert.AreEqual(Near.Start, entry.R, 1e-4f);
+            Assert.AreEqual(30f, entry.Omega, 1e-3f);
+            Assert.AreEqual(HighlightMapping.SlopeFromOmega(30f, settings.StandardOmega, settings.ReferenceSlope, 0.02f), entry.S, 1e-4f);
+        }
+
+        [Test]
         public void 減速は領域の終わりで止まる()
         {
             var motion = new SamplingMotion(MotionKind.Decelerate, 90f, Near, TurnDirection.Right);

@@ -405,6 +405,7 @@ table.cmp tbody tr { cursor: pointer; }
 table.cmp tbody tr:hover td { background: var(--page); }
 table.cmp td.worse { color: rgb(200,40,40); font-weight: bold; background: rgba(220,60,61,0.10); }
 table.cmp tfoot td { font-weight: bold; color: var(--text-primary); border-top: 2px solid var(--border); padding-top: 4px; }
+table.cmp tfoot tr.avg td { border-top: 1px solid var(--border); }
 svg .diag { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 4 3; }
 svg .paneltitle { font-size: 12px; font-weight: 600; fill: var(--text-primary, currentColor); }
 svg .trail { fill: none; stroke: var(--text-secondary); stroke-width: 1; opacity: 0.4; }
@@ -465,7 +466,7 @@ svg .rg0 { fill: var(--rg0); } svg .rg1 { fill: var(--rg1); } svg .rg2 { fill: v
 
 <h3>v で固定と r で固定の比べ（組ごと）</h3>
 <p class='note'>上の散布図では、v で固定と r で固定のどの点どうしが同じ動きなのか分からないので、同じ k・領域・向き・動きの組で、幅の固定だけが違う2つの計算を1行に並べました。どちらかで反転があった組だけを載せています。
-逆向きの |Δv| の<b>平均</b>（「平均」の列）は、反転したフレーム1つあたりの値（合計 ÷ 反転したフレームの数）です。合計は反転したフレームが多いほど大きくなるので、1回の戻りの大きさは平均で比べてください。合計の行の平均は、全部の組の合計 ÷ 全部の反転したフレームの数です。
+逆向きの |Δv| の<b>平均</b>（「平均」の列）は、反転したフレーム1つあたりの値（合計 ÷ 反転したフレームの数）です。合計は反転したフレームが多いほど大きくなるので、1回の戻りの大きさは平均で比べてください。合計の行の平均は、全部の組の合計 ÷ 全部の反転したフレームの数です。いちばん下の「組の平均」は、各列の値を組どうしで平均したものです（「平均」の列だけは、その側で反転があった組で平均）。
 <b>値が大きい（悪い）方を赤く</b>しています（0.005° 未満の差は同じとみなす）。右向きと左向きは見どころをはさんで鏡写しなので、「見どころの奥・右向き」と「見どころの手前・左向き」は同じ値になります。行を押すと、v で固定の計算を下の4.に表示します。</p>
 <div class='card'><div id='cmpTable'></div></div>
 
@@ -892,6 +893,19 @@ const DATA = /*DATA*/;
     pair(tf, tot.vs, tot.rs, 1, 0.05);
     meanPair(tf, tot.vs, tot.vn, tot.rs, tot.rn, same);
     const c = html('td', 'num', '', tf); c.colSpan = 3;
+    // 組ごとの値を、全部の組で平均した行。
+    // 「平均」の列（反転したフレーム1つあたり）は、組ごとの平均を、その側で反転があった組だけで平均する
+    // （反転が無い組は 1フレームあたりの値が決まらないため）。合計の行の平均（全部の合計 ÷ 全部の数）とは少し違う。
+    const avg = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : NaN;
+    const vMeans = rows.filter(r => r.v.rev > 0).map(r => r.v.bsum / r.v.rev), rMeans = rows.filter(r => r.r.rev > 0).map(r => r.r.bsum / r.r.rev);
+    const ta = html('tr', 'avg', null, foot);
+    const la = html('td', null, '組の平均（' + rows.length + ' 組）', ta); la.colSpan = 3;
+    pair(ta, avg(rows.map(r => r.v.rev)), avg(rows.map(r => r.r.rev)), 2, 0.005);
+    pair(ta, avg(rows.map(r => r.v.bsum)), avg(rows.map(r => r.r.bsum)), 2, same);
+    pair(ta, avg(vMeans), avg(rMeans), 2, same);
+    pair(ta, avg(rows.map(r => r.v.bmax)), avg(rows.map(r => r.r.bmax)), 2, same);
+    const dAvg = avg(rows.map(r => r.v.bmax - r.r.bmax));
+    html('td', 'num', (dAvg > 0 ? '+' : '') + fmt(dAvg, 2), ta);
     // 組ごとに、どちらが大きかったかの数（両方で反転があった組だけ数える平均と、全部の組で数える最大）
     html('p', 'note', '大きい（悪い）方の組の数 ── 平均：v 固定 ' + tot.vMean + ' 組・r 固定 ' + tot.rMean + ' 組・同じ ' + tot.eqMean +
       ' 組（両方で反転があった組）／最大：v 固定 ' + tot.vMax + ' 組・r 固定 ' + tot.rMax + ' 組・同じ ' + tot.eqMax + ' 組', box);

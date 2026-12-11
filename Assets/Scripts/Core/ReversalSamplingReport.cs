@@ -567,15 +567,15 @@ const DATA = /*DATA*/;
   (function () {
     const box = document.getElementById('alphaSource');
     const acc = DATA.motions.filter(m => m.kind === '加速').map(m => m.alpha), dec = DATA.motions.filter(m => m.kind === '減速').map(m => m.alpha);
+    html('span', null, '加速 ' + acc.join('・') + '°/秒²、減速 ' + dec.join('・') + '°/秒²。' + S.alphaSource + '。' +
+      'α は制御が受ける値（5フレーム平均の角速度 ω̄ の1フレームごとの差）です。', box);
     const M = S.measured;
-    if (!M) {
-      html('strong', null, '仮の値です（まだ実測していません）。', box);
-      html('span', null, '加速・減速とも α = ' + acc.join('・') + '°/秒²。実験者パネルの「頭の動きの計測モード」でトリガーを引きながら頭を動かして記録したら（ExperimentData/HeadMotion/）、メニューを実行し直すと、実測したピークに置き換わります。この版の結果は、結論には使わないでください。', box);
-      return;
+    if (M) {
+      html('span', null, '参考：いま ExperimentData/HeadMotion/ にあるログ（' + M.files + ' 回）のピークの ' + M.labels.join('・') + 'は、加速 ' +
+        M.acc.join('・') + '°/秒²、減速 ' + M.dec.join('・') + '°/秒²（|ω̄| < ' + M.minOmega + '°/秒は数えない）。', box);
     }
-    html('span', null, S.alphaSource + '。トリガーを引いていた間（1回の計測）ごとに、加速と減速のいちばん大きい α（ピーク）を求め、そのピークの ' + M.labels.join('・') +
-      'を使います：加速 ' + acc.join('・') + '°/秒²（' + M.accN + ' 回分のピークから）、減速 ' + dec.join('・') + '°/秒²（' + M.decN + ' 回分）。' +
-      'α は制御が受ける値（5フレーム平均の角速度 ω̄ の1フレームごとの差）で、|ω̄| < ' + M.minOmega + '°/秒（ほぼ止まっている）のフレームは数えていません。', box);
+    html('span', null, '注意：実際の頭では、大きい α は振り始めや止まり際の数フレームだけです。この計算では領域の 20° ずっと同じ α で動くので、' +
+      '速さは最大 √(2·α·20°)（α = 1000 で約 200°/秒）まで上がります（実測の |ω| は最大でおよそ 90°/秒）。', box);
   })();
 
   // ---------- 一覧（ヒートマップの表） ----------
@@ -729,20 +729,24 @@ const DATA = /*DATA*/;
     });
   }
   function buildAll() {
-    const pts = [];
+    // 反転したフレームを v 固定・r 固定の両方について集める。軸の範囲は両方を合わせて決め、
+    // 「v で固定」「r で固定」を切り替えても軸がそろうようにする（並べて比べられるように）
+    const allPts = [];
     DATA.runs.forEach(run => {
       const c = DATA.conditions[run.c];
-      if (!c.dynamic || c.width !== allW || run.rev === 0) return;
+      if (!c.dynamic || run.rev === 0) return;
       const sg = run.d === 0 ? 1 : -1, ki = kList.indexOf(c.k);
       for (let i = Math.max(1, run.e); i < run.dr.length; i++) {
-        if (run.dr[i] !== 0 && run.dr[i] * run.dv[i] < 0) pts.push({ run: run, i: i, ki: ki, x: sg * run.dr[i], y: sg * run.dv[i] });
+        if (run.dr[i] !== 0 && run.dr[i] * run.dv[i] < 0) allPts.push({ run: run, i: i, ki: ki, w: c.width, x: sg * run.dr[i], y: sg * run.dv[i] });
       }
     });
+    const pts = allPts.filter(p => p.w === allW);
     const box = document.getElementById('chartAll');
-    if (!pts.length) { box.textContent = '反転したフレームはありません。'; return; }
-    const f = frame('chartAll', 340, [0, extent([[0], pts.map(p => p.x)], 0.08)[1]], extent([[0], pts.map(p => p.y)], 0.06),
+    if (!allPts.length) { box.textContent = '反転したフレームはありません。'; return; }
+    const f = frame('chartAll', 340, [0, extent([[0], allPts.map(p => p.x)], 0.08)[1]], extent([[0], allPts.map(p => p.y)], 0.06),
       '|Δr|：頭が動いた角度 [度/フレーム]', 'Δv：視界が動いた角度 [度/フレーム]');
     revZone(f); zero(f);
+    if (!pts.length) text('text', { x: (f.m.l + f.W - f.m.r) / 2, y: f.m.t + 24, 'text-anchor': 'middle', class: 'note' }, 'この幅の固定では、反転したフレームはありません', f.svg);
     pts.forEach(p => marker(p.ki % 3, f.x(p.x), f.y(p.y), kColor[p.ki % 3], f.plot));
     f.svg.addEventListener('pointermove', ev => {
       const p = nearest(f, ev, pts);
@@ -880,7 +884,13 @@ const DATA = /*DATA*/;
     const sg = state.d === 0 ? 1 : -1;
     const pts = [];
     for (let i = Math.max(1, run.e); i < n; i++) if (run.dr[i] !== 0) pts.push({ i: i, x: sg * run.dr[i], y: sg * run.dv[i], rev: rev[i] });
-    const f5 = frame('chartDR', 260, [0, extent([[0], pts.map(p => p.x)], 0.08)[1]], extent([[0], pts.map(p => p.y)], 0.08),
+    // 軸の範囲は、同じ k・領域・動き・向きで幅の固定だけが違う計算（v 固定 ↔ r 固定）の点も含めて決める。
+    // 条件を v 固定と r 固定で切り替えても軸がそろい、並べて比べられる
+    const twin = DATA.conditions.findIndex(c2 => c2.dynamic && cond.dynamic && c2.k === cond.k && c2.width !== cond.width);
+    const twinRun = twin >= 0 ? byKey.get(key(twin, state.g, state.m, state.d)) : null;
+    const axisPts = pts.slice();
+    if (twinRun) for (let i = Math.max(1, twinRun.e); i < twinRun.dr.length; i++) if (twinRun.dr[i] !== 0) axisPts.push({ x: sg * twinRun.dr[i], y: sg * twinRun.dv[i] });
+    const f5 = frame('chartDR', 260, [0, extent([[0], axisPts.map(p => p.x)], 0.08)[1]], extent([[0], axisPts.map(p => p.y)], 0.08),
       'Δr（頭）[度/フレーム]', 'Δv（視界）[度/フレーム]');
     revZone(f5); zero(f5);
     // Δv = Δr の線（視界が頭と同じだけ動く）

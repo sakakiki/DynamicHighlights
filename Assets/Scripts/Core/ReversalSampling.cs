@@ -107,7 +107,7 @@ namespace DynamicHighlights.Core
         public float ReferenceSlope = 0.55f; // 基準の傾き s₀
         public float StandardOmega = 45f;  // 標準角速度 ω₀ [度/秒]
         public int FrameCount = 5;         // ω の平均に使うフレーム数 N
-        public double TimeStep = 1.0 / 90.0; // 時刻ステップ Δt [秒]（90Hz）
+        public double TimeStep = 1.0 / 72.0; // 時刻ステップ Δt [秒]（72Hz。2026-12-11 の HMD の実測）
         /// <summary>
         /// 領域に入る前の助走のフレーム数（N + 1）。
         /// <para>
@@ -124,24 +124,33 @@ namespace DynamicHighlights.Core
         /// <summary>
         /// 加速の動きで試す角加速度 α [度/秒²]。
         /// <para>
-        /// α は実測して決めます（2026-12 の教授の指摘）。HMD のフレームログがあれば、メニューが
-        /// HeadMotionMeasurement で計測ごとの加速・減速のピークを集め、その最小・中央値・最大をここに入れます。
-        /// 実測のログが無いあいだは、下の仮の値（ReversalSampling.ProvisionalAlphas）を使い、レポートにそのことを書きます。
+        /// α は実測して決めます（2026-12 の教授の指摘）。2026-12-11 に HMD で計測した「制御が受ける α」の
+        /// 計測ごとのピーク（ω の時刻を表示時刻に直した後、6回）をもとに、500・750・1000 に決めました（ReversalSampling.ChosenAlphas）。
+        /// メニューは、いまのログのピークの最小・中央値・最大も参考としてレポートに載せます（AttachMeasurement）。
         /// </para>
         /// </summary>
-        public float[] AccelerationAlphas = (float[])ReversalSampling.ProvisionalAlphas.Clone();
+        public float[] AccelerationAlphas = (float[])ReversalSampling.ChosenAlphas.Clone();
 
-        /// <summary>減速の動きで試す角加速度 α [度/秒²]（加速と同じく実測で決める）</summary>
-        public float[] DecelerationAlphas = (float[])ReversalSampling.ProvisionalAlphas.Clone();
+        /// <summary>減速の動きで試す角加速度 α [度/秒²]（加速と同じ値）</summary>
+        public float[] DecelerationAlphas = (float[])ReversalSampling.ChosenAlphas.Clone();
 
-        /// <summary>α の出どころの説明（レポートに表示する）。実測の結果を使ったときは Measurement も入れる。</summary>
-        public string AlphaSource = "仮の値（実測前）";
+        /// <summary>α の出どころの説明（レポートに表示する）</summary>
+        public string AlphaSource = ReversalSampling.ChosenAlphasSource;
 
-        /// <summary>α を実測から決めたときの、実測の結果（無ければ null）</summary>
+        /// <summary>参考：いまのログから求めた、計測ごとのピークの最小・中央値・最大（無ければ null）</summary>
         public MeasuredHeadMotion Measurement;
 
         /// <summary>
-        /// 実測の結果から、試す α を決めます（加速・減速それぞれ、計測ごとのピークの最小・中央値・最大）。
+        /// 参考として、いまのログの実測の結果をレポートに載せます（試す α は変えません）。
+        /// </summary>
+        public void AttachMeasurement(MeasuredHeadMotion measurement)
+        {
+            Measurement = measurement;
+        }
+
+        /// <summary>
+        /// 実測の結果を、そのまま試す α にします（加速・減速それぞれ、計測ごとのピークの最小・中央値・最大）。
+        /// いまのメニューは使っていません（最大に HMD の先読みの行きすぎが入るため。ChosenAlphas の説明を参照）。
         /// </summary>
         public void UseMeasurement(MeasuredHeadMotion measurement)
         {
@@ -312,7 +321,7 @@ namespace DynamicHighlights.Core
         /// 仮想の頭の動きを、本番と同じ計算に通して、フレームごとの記録を返します。
         /// <para>
         /// 時刻は助走の始まりを 0 として、0, Δt, 2Δt, … と進めます。
-        /// 領域に入る時刻は t = 助走の時間（N + 1 フレーム。N = 5、90Hz なら 6 フレーム ≈ 0.067 秒）です。動きが終わる時刻（領域の反対の端に着く時刻）を
+        /// 領域に入る時刻は t = 助走の時間（N + 1 フレーム。N = 5、72Hz なら 6 フレーム ≈ 0.083 秒）です。動きが終わる時刻（領域の反対の端に着く時刻）を
         /// 超えない最後のフレームまで計算します。
         /// </para>
         /// </summary>
@@ -392,13 +401,20 @@ namespace DynamicHighlights.Core
         public static readonly float[] DefaultConstantSpeeds = { 15f, 30f, 45f, 60f, 90f };
 
         /// <summary>
-        /// 実測のログが無いときに使う、仮の角加速度 α [度/秒²]。
+        /// 試す角加速度 α [度/秒²]（加速・減速とも）。2026-12-11 の HMD の実測をもとに決めた値です。
         /// <para>
-        /// 以前の版（20° の領域を 0 ↔ 45, 90, 180°/秒 で加速・減速）とほぼ同じ大きさです。
-        /// 実測していない値なので、結論には使わないでください（レポートにも「仮の値」と表示します）。
+        /// 頭の動きの計測（6回）で、制御が受ける α（ω̄ の1フレームごとの差。ω の時刻は表示時刻）の計測ごとのピークは
+        /// 加速 494〜714（1回だけ 1524）、減速 471〜812（1回だけ 1917）で、最小 ≈ 500、中央値 ≈ 750 でした。
+        /// 1500〜1900 の1回は、描画が5回分遅れたフレームで HMD の先読みが行きすぎ、次のフレームで r が戻ったためなので除き、
+        /// 上は 1000 にしました。
         /// </para>
         /// </summary>
-        public static readonly float[] ProvisionalAlphas = { 50f, 200f, 800f };
+        public static readonly float[] ChosenAlphas = { 500f, 750f, 1000f };
+
+        /// <summary>ChosenAlphas の出どころの説明（レポートに表示する）</summary>
+        public const string ChosenAlphasSource =
+            "2026-12-11 の HMD の実測（頭の動きの計測 6 回、制御が受ける α の計測ごとのピーク）をもとに決めた値。" +
+            "ピークは加速 494〜714・減速 471〜812（最小 ≈ 500、中央値 ≈ 750）。1回だけあった 1500〜1900 は HMD の先読みの行きすぎによるものなので除き、上を 1000 とした";
 
         /// <summary>
         /// 1つの領域と向きについて、調べる動きの一覧を返します。

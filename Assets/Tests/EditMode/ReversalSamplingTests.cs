@@ -6,7 +6,7 @@
 //
 // 【確認していること】
 //   ・反転の数え方（数・逆向きの |Δv| の合計と最大・連続の最長、Δr = 0 を数えないこと）
-//   ・動きの作り方（Δt が 1/90 秒、領域の端から端まで動く、左向きは右向きの逆）
+//   ・動きの作り方（Δt が 1/72 秒、領域の端から端まで動く、左向きは右向きの逆）
 //   ・1フレームの計算が本番と同じ順番（ω → s → 幅 → v）になっていること
 //   ・s が一定（先行研究）の定速では反転しないこと
 //   ・α を指定した動き（ω_max = √(2αD)）と、実測から α を求める計算（HeadMotionMeasurement：いまの α、計測ごとのピーク、その最小・中央値・最大）
@@ -61,7 +61,9 @@ namespace DynamicHighlights.Tests
         public void 時刻ステップと動きの範囲()
         {
             var settings = new SamplingSettings();
-            Assert.AreEqual(1.0 / 90.0, settings.TimeStep, 1e-12);
+            Assert.AreEqual(1.0 / 72.0, settings.TimeStep, 1e-12);
+            CollectionAssert.AreEqual(new[] { 500f, 750f, 1000f }, settings.AccelerationAlphas); // 2026-12-11 の実測から決めた値
+            CollectionAssert.AreEqual(new[] { 500f, 750f, 1000f }, settings.DecelerationAlphas);
 
             foreach (MotionKind kind in new[] { MotionKind.Constant, MotionKind.Accelerate, MotionKind.Decelerate })
             {
@@ -91,7 +93,7 @@ namespace DynamicHighlights.Tests
         {
             var settings = new SamplingSettings();
             Assert.AreEqual(settings.FrameCount + 1, settings.LeadInFrames);
-            Assert.AreEqual(6.0 / 90.0, settings.LeadIn, 1e-12);
+            Assert.AreEqual(6.0 / 72.0, settings.LeadIn, 1e-12);
 
             // 定速 30°/秒：領域に入るフレーム（番号 N+1）で ω はちょうど 30°/秒、s も本来の値になっている
             var condition = SamplingCondition.DynamicControl(0.02f, WidthReference.Virtual);

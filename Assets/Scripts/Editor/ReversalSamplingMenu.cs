@@ -9,11 +9,10 @@
 //
 // 【使う値】
 //   設定ファイル（ExperimentConfig）の φ, w, L, s₀, ω₀, N と、本番で使う影響度 k の一覧を使います。
-//   時刻ステップ Δt は 1/90 秒（90Hz）、助走は N + 1 フレーム（6 フレーム）です（Core/ReversalSampling.cs の SamplingSettings）。
-//   加速・減速の角加速度 α は実測で決めます。頭の動きの計測モードで記録したフレームログ
-//   （ExperimentData/HeadMotion/*_frames.csv。1回の計測 = 1ファイル）があれば、
-//   Core/HeadMotionMeasurement.cs で計測ごとの加速・減速のピーク（制御が受ける α ＝ ω̄ の1フレームごとの差）を求め、その最小・中央値・最大を使います。
-//   ログが無いときは仮の値を使い、レポートに「仮の値（実測前）」と表示します。
+//   時刻ステップ Δt は 1/72 秒（72Hz。2026-12-11 の HMD の実測）、助走は N + 1 フレーム（6 フレーム）です（Core/ReversalSampling.cs の SamplingSettings）。
+//   加速・減速の角加速度 α は、2026-12-11 の HMD の実測をもとに決めた 500・750・1000°/秒² です
+//   （Core/ReversalSampling.cs の ChosenAlphas）。頭の動きの計測モードで記録したフレームログ
+//   （ExperimentData/HeadMotion/*_frames.csv）があれば、計測ごとのピークの最小・中央値・最大も参考としてレポートに載せます。
 //
 // 【他のファイルとの関係】
 //   計算と書き出しは Core/ReversalSampling.cs と Core/ReversalSamplingReport.cs が行います。
@@ -64,14 +63,13 @@ namespace DynamicHighlights.EditorTools
 
             string projectFolder = Path.GetDirectoryName(Application.dataPath) ?? ".";
 
-            // ③ α を、頭の動きの計測モードで記録したフレームログから決める（ログが無ければ仮の値のまま）
+            // ③ 参考：頭の動きの計測モードで記録したフレームログのピーク（試す α は ChosenAlphas のまま）
             string dataFolder = Path.Combine(projectFolder, "ExperimentData", HeadMotionMeasurementMode.FolderName);
             string[] logs = Directory.Exists(dataFolder)
                 ? Directory.GetFiles(dataFolder, "*_frames.csv")
                 : new string[0];
             MeasuredHeadMotion measured = HeadMotionMeasurement.Measure(logs, AlphaDefinition.PerFrame, settings.FrameCount);
-            if (measured != null) settings.UseMeasurement(measured);
-            else Debug.LogWarning("[ReversalSampling] ExperimentData/HeadMotion/ に使えるフレームログが無いので（頭の動きの計測モードで記録してください）、α は仮の値です（結論には使わないでください）。");
+            if (measured != null) settings.AttachMeasurement(measured);
 
             // ④ 計算して書き出す
             string folder = Path.Combine(projectFolder, "Docs", "反転の機械的サンプリング");

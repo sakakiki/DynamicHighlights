@@ -60,6 +60,9 @@ svg .lead { fill: var(--lead); }
 svg .ln { fill: none; stroke-width: 2; stroke-linejoin: round; }
 svg .ln.s1 { stroke: var(--series-1); } svg .ln.s2 { stroke: var(--series-2); } svg .ln.n { stroke: var(--neutral); }
 svg .revzone { fill: rgba(220,60,61,0.08); }
+.eqrow { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+svg .diag { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 4 3; }
+svg .paneltitle { font-size: 12px; font-weight: 600; fill: var(--text-primary, currentColor); }
 svg .trail { fill: none; stroke: var(--text-secondary); stroke-width: 1; opacity: 0.4; }
 svg .mk { stroke: var(--surface-1); stroke-width: 1.5; }
 .legend svg { vertical-align: middle; margin-right: 6px; }
@@ -113,9 +116,8 @@ svg .rg0 { fill: var(--rg0); } svg .rg1 { fill: var(--rg1); } svg .rg2 { fill: v
 <h2>3. 反転したフレームの (Δr, Δv)（全部の計算）</h2>
 <p class='note'>反転したフレームを、全部の計算から集めて1つの点にしました。横は頭が動いた角度 |Δr|、縦は視界が動いた角度 Δv（頭が回る向きを正）で、<b>下にあるほど視界が大きく逆に動き、右にあるほど頭が大きく動いています</b>。
 たとえば (Δr, Δv) = (10, −1) と (1, −10) は、Δr·Δv ではどちらも −10 で区別できませんが、この図では右下の浅い所と左下の深い所に分かれます。
-縦と横は目盛りの大きさが違うので、目盛りの数字で読んでください。色と形は影響度 k です。点を押すと、その計算のグラフ（下の4.）を表示します。</p>
-<div class='controls'><label>幅の固定</label><span class='seg' id='segAllW'></span></div>
-<div class='card'><div id='chartAll'></div><div class='legend' id='legendAll'></div></div>
+<b>縦と横は同じ倍率</b>（1° が同じ長さ）にして、左に幅を v で固定、右に r で固定を並べました（軸の範囲も同じ）。そのため、原点から点へ引いた線の傾きがそのまま −Δv/|Δr|（頭の動きに対して視界がどれだけ逆に動いたか）になり、原点からの距離が動きの大きさになります。点線は Δv = −|Δr|（視界が頭と同じ大きさだけ逆に動く）で、これより下は、視界が頭より大きく逆に動いたフレームです。色と形は影響度 k です。点を押すと、その計算のグラフ（下の4.）を表示します。</p>
+<div class='card'><div id='chartAll' class='eqrow'></div><div class='legend' id='legendAll'></div></div>
 
 <h2>4. 1回の計算のグラフ</h2>
 <div class='controls'>
@@ -839,13 +841,7 @@ const DATA = {settings:{phi:45,width:20,L:5,s0:0.55,omega0:45,N:5,dt:0.013888888
     if (shape === 1) return el('rect', { x: cx - 4, y: cy - 4, width: 8, height: 8, rx: 1, fill: color, class: 'mk' }, parent);
     return el('path', { d: 'M' + cx + ' ' + (cy - 5.5) + 'L' + (cx + 5) + ' ' + (cy + 4) + 'L' + (cx - 5) + ' ' + (cy + 4) + 'Z', fill: color, class: 'mk' }, parent);
   }
-  let allW = 'v'; // どちらの幅の固定を表示するか
-  function buildAllToggle() {
-    const seg = document.getElementById('segAllW');
-    [['v', 'v で固定'], ['r', 'r で固定']].forEach(([w, label]) => {
-      const bt = html('button', w === allW ? 'on' : null, label, seg);
-      bt.addEventListener('click', () => { allW = w; seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === bt)); buildAll(); });
-    });
+  function buildAllLegend() {
     const legend = document.getElementById('legendAll');
     kList.forEach((k, ki) => {
       const item = html('span', null, null, legend);
@@ -853,10 +849,42 @@ const DATA = {settings:{phi:45,width:20,L:5,s0:0.55,omega0:45,N:5,dt:0.013888888
       marker(ki % 3, 6, 6.5, kColor[ki % 3], g);
       item.appendChild(document.createTextNode('k = ' + k));
     });
+    // 点線（対角線 Δv = −|Δr|）の説明
+    const item = html('span', null, null, legend);
+    const g = el('svg', { width: 22, height: 12 }, item);
+    el('line', { x1: 1, y1: 2, x2: 21, y2: 11, class: 'diag' }, g);
+    item.appendChild(document.createTextNode('点線：Δv = −|Δr|（視界が頭と同じだけ逆に動く）'));
+  }
+  // 縦と横の倍率（1° あたりの画素数 scale）をそろえた散布図の枠を、parent の中に作る。
+  // 縦横の倍率が同じなので、原点からの向き（−Δv/Δr）や距離が、見たままの角度・長さになる。
+  function frameEq(parent, xr, yr, scale, xLabel, yLabel, title) {
+    const m = { l: 64, r: 24, t: 26, b: 50 };
+    const W = m.l + (xr[1] - xr[0]) * scale + m.r, H = m.t + (yr[1] - yr[0]) * scale + m.b;
+    const svg = el('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, class: 'chart' }, parent);
+    const x = v => m.l + (v - xr[0]) * scale;
+    const y = v => m.t + (yr[1] - v) * scale;
+    // 目盛りの間隔は縦横で同じにする（格子が正方形になり、倍率が同じことが見て分かる）
+    const ys = ticks(yr[0], yr[1], 8), step = ys.length > 1 ? ys[1] - ys[0] : 1;
+    let xs = [];
+    for (let v = Math.ceil(xr[0] / step - 1e-9) * step; v <= xr[1] + 1e-9; v += step) xs.push(+v.toFixed(10));
+    if (xs.length < 2) xs = ticks(xr[0], xr[1], 2);
+    ys.forEach(v => {
+      el('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: 'gridline' }, svg);
+      text('text', { x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end' }, String(v), svg);
+    });
+    xs.forEach(v => {
+      el('line', { x1: x(v), x2: x(v), y1: m.t, y2: H - m.b, class: 'gridline' }, svg);
+      text('text', { x: x(v), y: H - m.b + 15, 'text-anchor': 'middle' }, String(v), svg);
+    });
+    el('line', { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, class: 'axis' }, svg);
+    xLabel.forEach((s, i) => text('text', { x: W / 2 + 10, y: H - m.b + 31 + i * 13, 'text-anchor': 'middle' }, s, svg));
+    text('text', { x: 12, y: (m.t + H - m.b) / 2, 'text-anchor': 'middle', transform: 'rotate(-90 12 ' + (m.t + H - m.b) / 2 + ')' }, yLabel, svg);
+    text('text', { x: 4, y: 16, class: 'paneltitle' }, title, svg);
+    const plot = el('g', {}, svg);
+    return { svg, plot, x, y, W, H, m, xr, yr };
   }
   function buildAll() {
-    // 反転したフレームを v 固定・r 固定の両方について集める。軸の範囲は両方を合わせて決め、
-    // 「v で固定」「r で固定」を切り替えても軸がそろうようにする（並べて比べられるように）
+    // 反転したフレームを、v 固定・r 固定のそれぞれについて集める
     const allPts = [];
     DATA.runs.forEach(run => {
       const c = DATA.conditions[run.c];
@@ -866,30 +894,43 @@ const DATA = {settings:{phi:45,width:20,L:5,s0:0.55,omega0:45,N:5,dt:0.013888888
         if (run.dr[i] !== 0 && run.dr[i] * run.dv[i] < 0) allPts.push({ run: run, i: i, ki: ki, w: c.width, x: sg * run.dr[i], y: sg * run.dv[i] });
       }
     });
-    const pts = allPts.filter(p => p.w === allW);
     const box = document.getElementById('chartAll');
+    box.textContent = '';
     if (!allPts.length) { box.textContent = '反転したフレームはありません。'; return; }
-    const f = frame('chartAll', 340, [0, extent([[0], allPts.map(p => p.x)], 0.08)[1]], extent([[0], allPts.map(p => p.y)], 0.06),
-      '|Δr|：頭が動いた角度 [度/フレーム]', 'Δv：視界が動いた角度 [度/フレーム]');
-    revZone(f); zero(f);
-    if (!pts.length) text('text', { x: (f.m.l + f.W - f.m.r) / 2, y: f.m.t + 24, 'text-anchor': 'middle', class: 'note' }, 'この幅の固定では、反転したフレームはありません', f.svg);
-    pts.forEach(p => marker(p.ki % 3, f.x(p.x), f.y(p.y), kColor[p.ki % 3], f.plot));
-    f.svg.addEventListener('pointermove', ev => {
-      const p = nearest(f, ev, pts);
-      if (!p) { hideTip(); f.svg.style.cursor = ''; return; }
-      f.svg.style.cursor = 'pointer';
-      const run = p.run, rg = DATA.regions[run.g];
-      showTip(ev, condLabel(run.c), [
-        ['領域・向き', rg.name + '・' + DATA.directions[run.d]], ['動き', motionLabel(run.m, run.g)], ['フレーム', String(p.i)],
-        ['|Δr|（頭）', sig(p.x) + '°'], ['Δv（視界）', sig(p.y) + '°'], ['r', fmt(run.r[p.i], 3) + '°']]);
-    });
-    f.svg.addEventListener('pointerleave', hideTip);
-    f.svg.addEventListener('click', ev => {
-      const p = nearest(f, ev, pts);
-      if (!p) return;
-      Object.assign(state, { c: p.run.c, g: p.run.g, m: p.run.m, d: p.run.d });
-      syncControls(); render();
-      document.getElementById('runinfo').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // 軸の範囲は v 固定・r 固定の両方の点から決め、2つの図で同じにする
+    const xr = [0, extent([[0], allPts.map(p => p.x)], 0.08)[1]];
+    const yr0 = extent([[0], allPts.map(p => p.y)], 0.04);
+    const yr = [yr0[0], Math.max(yr0[1], (yr0[1] - yr0[0]) * 0.03)];
+    // 倍率：縦は高さ 520 画素まで、横は2つの図が横に並ぶ幅に収まるように決め、小さい方を縦横に共通で使う
+    const gap = 16, side = 64 + 24, avail = (box.clientWidth - gap) / 2 - side;
+    const scale = Math.max(20, Math.min(520 / (yr[1] - yr[0]), avail / (xr[1] - xr[0])));
+    [['v', 'v で固定'], ['r', 'r で固定']].forEach(([w, title]) => {
+      const pts = allPts.filter(p => p.w === w);
+      const panel = html('div', 'eqpanel', null, box);
+      const f = frameEq(panel, xr, yr, scale, ['|Δr|：頭が動いた角度', '[度/フレーム]'], 'Δv：視界が動いた角度 [度/フレーム]', title + '（' + pts.length + ' フレーム）');
+      revZone(f); zero(f);
+      // 対角線 Δv = −|Δr|：視界が頭と同じ大きさだけ逆に動く。これより下は、頭より大きく逆に動いている
+      const t = Math.min(xr[1], -yr[0]);
+      el('line', { x1: f.x(0), y1: f.y(0), x2: f.x(t), y2: f.y(-t), class: 'diag' }, f.plot);
+      if (!pts.length) text('text', { x: (f.m.l + f.W - f.m.r) / 2, y: f.m.t + 24, 'text-anchor': 'middle', class: 'note' }, '反転なし', f.svg);
+      pts.forEach(p => marker(p.ki % 3, f.x(p.x), f.y(p.y), kColor[p.ki % 3], f.plot));
+      f.svg.addEventListener('pointermove', ev => {
+        const p = nearest(f, ev, pts);
+        if (!p) { hideTip(); f.svg.style.cursor = ''; return; }
+        f.svg.style.cursor = 'pointer';
+        const run = p.run, rg = DATA.regions[run.g];
+        showTip(ev, condLabel(run.c), [
+          ['領域・向き', rg.name + '・' + DATA.directions[run.d]], ['動き', motionLabel(run.m, run.g)], ['フレーム', String(p.i)],
+          ['|Δr|（頭）', sig(p.x) + '°'], ['Δv（視界）', sig(p.y) + '°'], ['−Δv/|Δr|', sig(-p.y / p.x)], ['r', fmt(run.r[p.i], 3) + '°']]);
+      });
+      f.svg.addEventListener('pointerleave', hideTip);
+      f.svg.addEventListener('click', ev => {
+        const p = nearest(f, ev, pts);
+        if (!p) return;
+        Object.assign(state, { c: p.run.c, g: p.run.g, m: p.run.m, d: p.run.d });
+        syncControls(); render();
+        document.getElementById('runinfo').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
     });
   }
 
@@ -1041,7 +1082,7 @@ const DATA = {settings:{phi:45,width:20,L:5,s0:0.55,omega0:45,N:5,dt:0.013888888
 
   buildHeatToggle();
   buildHeat();
-  buildAllToggle();
+  buildAllLegend();
   buildAll();
   buildControls();
   // 最初は、動的制御で反転があった最初の計算を表示する（無ければ一番上）

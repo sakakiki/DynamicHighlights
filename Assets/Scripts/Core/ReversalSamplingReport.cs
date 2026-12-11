@@ -398,7 +398,7 @@ svg .revzone { fill: rgba(220,60,61,0.08); }
 .eqrow { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
 table.cmp { border-collapse: collapse; font-size: 12px; width: 100%; }
 table.cmp th { font-weight: normal; color: var(--text-secondary); text-align: left; padding: 2px 6px; vertical-align: bottom; }
-table.cmp th.grp { text-align: center; border-bottom: 1px solid var(--border); }
+table.cmp th.grp { text-align: center; white-space: nowrap; border-bottom: 1px solid var(--border); }
 table.cmp th.num, table.cmp td.num { text-align: right; font-variant-numeric: tabular-nums; }
 table.cmp td { padding: 2px 6px; white-space: nowrap; border-top: 1px solid var(--border); }
 table.cmp tbody tr { cursor: pointer; }
@@ -465,6 +465,7 @@ svg .rg0 { fill: var(--rg0); } svg .rg1 { fill: var(--rg1); } svg .rg2 { fill: v
 
 <h3>v で固定と r で固定の比べ（組ごと）</h3>
 <p class='note'>上の散布図では、v で固定と r で固定のどの点どうしが同じ動きなのか分からないので、同じ k・領域・向き・動きの組で、幅の固定だけが違う2つの計算を1行に並べました。どちらかで反転があった組だけを載せています。
+逆向きの |Δv| の<b>平均</b>（「平均」の列）は、反転したフレーム1つあたりの値（合計 ÷ 反転したフレームの数）です。合計は反転したフレームが多いほど大きくなるので、1回の戻りの大きさは平均で比べてください。合計の行の平均は、全部の組の合計 ÷ 全部の反転したフレームの数です。
 <b>値が大きい（悪い）方を赤く</b>しています（0.005° 未満の差は同じとみなす）。右向きと左向きは見どころをはさんで鏡写しなので、「見どころの奥・右向き」と「見どころの手前・左向き」は同じ値になります。行を押すと、v で固定の計算を下の4.に表示します。</p>
 <div class='card'><div id='cmpTable'></div></div>
 
@@ -844,16 +845,21 @@ const DATA = /*DATA*/;
     const head = html('thead', null, null, table);
     const h1 = html('tr', null, null, head);
     [['k', 2], ['領域・向き', 2], ['動き', 2]].forEach(([s, rs]) => { const th = html('th', null, s, h1); th.rowSpan = rs; });
-    [['反転したフレーム', 2], ['逆向きの |Δv| の合計 [°]', 2], ['逆向きの |Δv| の最大 [°]', 3]].forEach(([s, cs]) => { const th = html('th', 'grp', s, h1); th.colSpan = cs; });
+    [['反転したフレームの数', 2], ['逆向きの |Δv| の合計 [°]', 2], ['平均 [°/フレーム]', 2], ['最大 [°]', 3]].forEach(([s, cs]) => { const th = html('th', 'grp', s, h1); th.colSpan = cs; });
     const h2 = html('tr', null, null, head);
-    ['v 固定', 'r 固定', 'v 固定', 'r 固定', 'v 固定', 'r 固定', '差（v − r）'].forEach(s => html('th', 'num', s, h2));
+    ['v 固定', 'r 固定', 'v 固定', 'r 固定', 'v 固定', 'r 固定', 'v 固定', 'r 固定', '差（v − r）'].forEach(s => html('th', 'num', s, h2));
     const body = html('tbody', null, null, table);
     // 2つの値を並べ、大きい方（悪い方）に worse を付ける
     function pair(tr, a, b, digits, eps) {
       const ta = html('td', 'num', digits === 0 ? String(a) : fmt(a, digits), tr), tb = html('td', 'num', digits === 0 ? String(b) : fmt(b, digits), tr);
       if (a - b > eps) ta.classList.add('worse'); else if (b - a > eps) tb.classList.add('worse');
     }
-    let tot = { vn: 0, rn: 0, vs: 0, rs: 0, vMax: 0, rMax: 0, eqMax: 0 };
+    // 平均（合計 ÷ フレーム数）の2つを並べる。フレームが 0 の方は「—」にして比べない
+    function meanPair(tr, sa, na, sb, nb, eps) {
+      if (na > 0 && nb > 0) { pair(tr, sa / na, sb / nb, 2, eps); return; }
+      html('td', 'num', na > 0 ? fmt(sa / na, 2) : '—', tr); html('td', 'num', nb > 0 ? fmt(sb / nb, 2) : '—', tr);
+    }
+    let tot = { vn: 0, rn: 0, vs: 0, rs: 0, vMax: 0, rMax: 0, eqMax: 0, vMean: 0, rMean: 0, eqMean: 0 };
     rows.forEach(row => {
       const tr = html('tr', null, null, body);
       html('td', null, String(row.k), tr);
@@ -861,11 +867,17 @@ const DATA = /*DATA*/;
       html('td', null, motionLabel(row.m, row.g), tr);
       pair(tr, row.v.rev, row.r.rev, 0, 0.5);
       pair(tr, row.v.bsum, row.r.bsum, 2, same);
+      // 平均：反転したフレーム1つあたりの逆向きの |Δv|（合計 ÷ 反転したフレームの数）。反転が無い方は「—」
+      meanPair(tr, row.v.bsum, row.v.rev, row.r.bsum, row.r.rev, same);
       pair(tr, row.v.bmax, row.r.bmax, 2, same);
       const diff = row.v.bmax - row.r.bmax;
       html('td', 'num', (diff > 0 ? '+' : '') + fmt(diff, 2), tr);
       tot.vn += row.v.rev; tot.rn += row.r.rev; tot.vs += row.v.bsum; tot.rs += row.r.bsum;
       if (diff > same) tot.vMax++; else if (-diff > same) tot.rMax++; else tot.eqMax++;
+      if (row.v.rev > 0 && row.r.rev > 0) {
+        const dm = row.v.bsum / row.v.rev - row.r.bsum / row.r.rev;
+        if (dm > same) tot.vMean++; else if (-dm > same) tot.rMean++; else tot.eqMean++;
+      }
       // 行を押すと、v で固定の計算を下の4.に表示する
       tr.addEventListener('click', () => {
         Object.assign(state, { c: row.vi, g: row.g, m: row.m, d: row.d });
@@ -878,7 +890,11 @@ const DATA = /*DATA*/;
     const lab = html('td', null, '合計（' + rows.length + ' 組）', tf); lab.colSpan = 3;
     pair(tf, tot.vn, tot.rn, 0, 0.5);
     pair(tf, tot.vs, tot.rs, 1, 0.05);
-    const c = html('td', 'num', '大きい方：v 固定 ' + tot.vMax + ' 組・r 固定 ' + tot.rMax + ' 組・同じ ' + tot.eqMax + ' 組', tf); c.colSpan = 3;
+    meanPair(tf, tot.vs, tot.vn, tot.rs, tot.rn, same);
+    const c = html('td', 'num', '', tf); c.colSpan = 3;
+    // 組ごとに、どちらが大きかったかの数（両方で反転があった組だけ数える平均と、全部の組で数える最大）
+    html('p', 'note', '大きい（悪い）方の組の数 ── 平均：v 固定 ' + tot.vMean + ' 組・r 固定 ' + tot.rMean + ' 組・同じ ' + tot.eqMean +
+      ' 組（両方で反転があった組）／最大：v 固定 ' + tot.vMax + ' 組・r 固定 ' + tot.rMax + ' 組・同じ ' + tot.eqMax + ' 組', box);
   }
 
   // ---------- 1回の計算を描く ----------

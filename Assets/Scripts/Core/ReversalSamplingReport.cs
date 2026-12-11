@@ -224,7 +224,11 @@ namespace DynamicHighlights.Core
         {
             List<SamplingCondition> conditions = ReversalSampling.DefaultConditions(influences);
             SamplingRegion[] regions = ReversalSampling.DefaultRegions(settings.Phi);
-            List<SamplingMotion> motions = ReversalSampling.DefaultMotions(regions[0], TurnDirection.Right);
+            // 動きの種類と速さは、どの領域でも同じ並び順です。
+            // ただし角加速度 α = ω_max²/(2D) は領域の長さ D で変わる（見どころだけ 16°）ので、領域ごとに作っておきます。
+            var motionsByRegion = new List<SamplingMotion>[regions.Length];
+            for (int g = 0; g < regions.Length; g++) motionsByRegion[g] = ReversalSampling.DefaultMotions(regions[g], TurnDirection.Right);
+            List<SamplingMotion> motions = motionsByRegion[0];
 
             var b = new StringBuilder();
             b.Append("{settings:{");
@@ -263,7 +267,13 @@ namespace DynamicHighlights.Core
                 if (m > 0) b.Append(',');
                 b.Append("{kind:").Append(Js(KindName(motions[m].Kind)))
                  .Append(",speed:").Append(F(motions[m].Speed, "0.###"))
-                 .Append(",alpha:").Append(F(motions[m].Alpha, "0.##")).Append('}');
+                 .Append(",alpha:[");   // alpha[g]：領域 g での角加速度（領域の順は regions と同じ）
+                for (int g = 0; g < regions.Length; g++)
+                {
+                    if (g > 0) b.Append(',');
+                    b.Append(F(motionsByRegion[g][m].Alpha, "0.##"));
+                }
+                b.Append("]}");
             }
             b.Append("],directions:['右向き','左向き'],runs:[");
             for (int i = 0; i < runs.Count; i++)
@@ -367,6 +377,11 @@ svg .pt { fill: var(--series-1); stroke: var(--surface-1); stroke-width: 1; }
 svg .pt.neg { fill: var(--critical); }
 svg .cross { stroke: var(--text-primary); stroke-width: 1; opacity: 0.5; }
 svg .faded { opacity: 0.35; }
+/* s の式の塗り分け（グラフの背景。線や点より薄くする） */
+.viz-root { --rg0: rgba(0,184,148,0.16); --rg1: rgba(242,166,0,0.24); --rg2: rgba(106,76,226,0.14); }
+svg .rg0 { fill: var(--rg0); } svg .rg1 { fill: var(--rg1); } svg .rg2 { fill: var(--rg2); }
+#regimeLegend { margin: 0 0 8px 0; }
+#regimeLegend.off { visibility: hidden; }
 .tip { position: fixed; pointer-events: none; background: var(--surface-1); color: var(--text-primary);
   border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 12px;
   box-shadow: 0 2px 8px rgba(0,0,0,0.15); z-index: 10; font-variant-numeric: tabular-nums; }
@@ -406,7 +421,9 @@ svg .faded { opacity: 0.35; }
   <span class='seg' id='segG'></span>
   <span class='seg' id='segD'></span>
   <label>動き <select id='selM'></select></label>
+  <label><input type='checkbox' id='chkRegime' checked> s の式で塗り分ける</label>
 </div>
+<div class='legend' id='regimeLegend'><span class='box' style='--c: var(--rg0)'>s = s₀（|ω| ≥ ω₀。先行研究は常にこれ）</span><span class='box' style='--c: var(--rg1)'>s = s₀ − k(|ω| − ω₀)（ω_L &lt; |ω| &lt; ω₀。s が変わる）</span><span class='box' style='--c: var(--rg2)'>s = 1（|ω| ≤ ω_L）</span></div>
 <div class='card'>
   <p class='stat' id='runinfo'></p>
   <h3>頭の向き r と視界の向き v</h3>
@@ -474,11 +491,12 @@ const DATA = /*DATA*/;
     return [lo - p, hi + p];
   }
   function condLabel(c) { return DATA.conditions[c].name; }
-  function motionLabel(mi) {
-    const m = DATA.motions[mi];
+  // α は領域の長さで変わるので、領域 g を受け取って、その領域での値を表示する
+  function motionLabel(mi, g) {
+    const m = DATA.motions[mi], a = m.alpha[g];
     if (m.kind === '定速') return '定速 ' + m.speed + '°/秒';
-    if (m.kind === '加速') return '加速 0→' + m.speed + '°/秒（α ' + m.alpha + '°/秒²）';
-    return '減速 ' + m.speed + '→0°/秒（α ' + m.alpha + '°/秒²）';
+    if (m.kind === '加速') return '加速 0→' + m.speed + '°/秒（α ' + a + '°/秒²）';
+    return '減速 ' + m.speed + '→0°/秒（α ' + a + '°/秒²）';
   }
 
   // ---------- ツールチップ ----------
@@ -519,7 +537,7 @@ const DATA = /*DATA*/;
         td.colSpan = 2 + DATA.conditions.length;
         DATA.motions.forEach((m, mi) => {
           const tr = html('tr', null, null, table);
-          html('td', null, motionLabel(mi), tr);
+          html('td', null, motionLabel(mi, g), tr);
           const any = byKey.get(key(0, g, mi, d));
           html('td', 'pred', any && any.pred ? '起こりうる' : '起きない', tr);
           DATA.conditions.forEach((c, ci) => {
@@ -535,7 +553,7 @@ const DATA = /*DATA*/;
             }
             cell.dataset.k = key(ci, g, mi, d);
             cell.addEventListener('pointermove', ev => showTip(ev, condLabel(ci), [
-              ['領域・向き', rg.name + '・' + DATA.directions[d]], ['動き', motionLabel(mi)],
+              ['領域・向き', rg.name + '・' + DATA.directions[d]], ['動き', motionLabel(mi, g)],
               ['反転したフレーム', run.rev + ' / ' + run.n], ['逆向きの |Δv| の合計', fmt(run.bsum, 4) + '°'],
               ['逆向きの |Δv| の最大', fmt(run.bmax, 4) + '°'], ['連続の最長', run.run + ' フレーム']]));
             cell.addEventListener('pointerleave', hideTip);
@@ -566,15 +584,24 @@ const DATA = /*DATA*/;
     DATA.conditions.forEach((c, i) => { const o = html('option', null, c.name, selC); o.value = i; });
     selC.addEventListener('change', () => { state.c = +selC.value; render(); });
     const selM = document.getElementById('selM');
-    DATA.motions.forEach((m, i) => { const o = html('option', null, motionLabel(i), selM); o.value = i; });
+    DATA.motions.forEach((m, i) => { const o = html('option', null, motionLabel(i, state.g), selM); o.value = i; });
     selM.addEventListener('change', () => { state.m = +selM.value; render(); });
     const segG = document.getElementById('segG');
     DATA.regions.forEach((rg, g) => { const bt = html('button', null, rg.name, segG); bt.addEventListener('click', () => { state.g = g; syncControls(); render(); }); });
     const segD = document.getElementById('segD');
     DATA.directions.forEach((dn, d) => { const bt = html('button', null, dn, segD); bt.addEventListener('click', () => { state.d = d; syncControls(); render(); }); });
+    // s の式で塗り分けるかどうか（チェックを外すと塗りと凡例を消す）
+    const chk = document.getElementById('chkRegime');
+    chk.addEventListener('change', () => {
+      showRegime = chk.checked;
+      document.getElementById('regimeLegend').classList.toggle('off', !showRegime);
+      render();
+    });
   }
   function syncControls() {
     document.getElementById('selC').value = state.c;
+    // 動きの選択肢の α を、いま選んでいる領域の値に書き換える
+    document.querySelectorAll('#selM option').forEach((o, i) => { o.textContent = motionLabel(i, state.g); });
     document.getElementById('selM').value = state.m;
     document.querySelectorAll('#segG button').forEach((b, i) => b.classList.toggle('on', i === state.g));
     document.querySelectorAll('#segD button').forEach((b, i) => b.classList.toggle('on', i === state.d));
@@ -609,6 +636,8 @@ const DATA = /*DATA*/;
 
   // ---------- 1回の計算を描く ----------
   let timeCharts = [];
+  let showRegime = true; // s の式で塗り分けるか
+  const regimeNames = ['s = s₀（|ω| ≥ ω₀）', 's = s₀ − k(|ω| − ω₀)（ω_L < |ω| < ω₀）', 's = 1（|ω| ≤ ω_L）'];
   function render() {
     markSelected();
     const run = byKey.get(key(state.c, state.g, state.m, state.d));
@@ -618,7 +647,7 @@ const DATA = /*DATA*/;
 
     const info = document.getElementById('runinfo');
     info.textContent = '';
-    html('span', null, cond.name + '／' + rg.name + '（' + rg.start + '〜' + rg.end + '°）・' + DATA.directions[state.d] + '／' + motionLabel(state.m) + '　', info);
+    html('span', null, cond.name + '／' + rg.name + '（' + rg.start + '〜' + rg.end + '°）・' + DATA.directions[state.d] + '／' + motionLabel(state.m, state.g) + '　', info);
     html('span', null, '反転したフレーム ', info);
     html('strong', null, String(run.rev), info);
     html('span', null, ' / ' + run.n + '　逆向きの |Δv| の合計 ' + fmt(run.bsum, 4) + '°・最大 ' + fmt(run.bmax, 4) + '°・連続の最長 ' + run.run + ' フレーム', info);
@@ -627,7 +656,33 @@ const DATA = /*DATA*/;
     // 最初のフレームは、過去のデータが無いので ω = 0 になり、s と v も本来の値ではない。
     // そのため、グラフは 2 フレーム目（番号 1）から描く。
     const xr = [t[1], tEnd];
-    function lead(f) { el('rect', { x: f.x(t[1]), y: f.m.t, width: Math.max(0, f.x(S.leadIn) - f.x(t[1])), height: f.H - f.m.t - f.m.b, class: 'lead' }, f.plot); }
+    // ---- s の式の種類（フレームごと）----
+    //   0：s = s₀ で一定（|ω| ≥ ω₀。先行研究は常にこれ）
+    //   1：s = s₀ − k(|ω| − ω₀)（ω_L < |ω| < ω₀。s が ω とともに変わる）
+    //   2：s = 1 で一定（|ω| ≤ ω_L）
+    // ω は5フレーム平均の値（実際に s の計算に使った値）で判定する。
+    const regime = run.w.map(w => {
+      if (!cond.dynamic) return 0;
+      const a = Math.abs(w);
+      return a >= S.omega0 ? 0 : a <= cond.omegaL ? 2 : 1;
+    });
+    // 同じ種類が続くフレームをまとめて、背景の帯を描く。span(i, j) は、フレーム i〜j が占める横軸の範囲 [左, 右]
+    function bands(f, from, span) {
+      if (!showRegime) return;
+      for (let i = from; i < n;) {
+        let j = i;
+        while (j + 1 < n && regime[j + 1] === regime[i]) j++;
+        const s = span(i, j), a = Math.max(f.xr[0], s[0]), b = Math.min(f.xr[1], s[1]);
+        if (b > a) el('rect', { x: f.x(a), y: f.m.t, width: f.x(b) - f.x(a), height: f.H - f.m.t - f.m.b, class: 'rg' + regime[i] }, f.plot);
+        i = j + 1;
+      }
+    }
+    const timeSpan = (i, j) => [t[i] - S.dt / 2, t[j] + S.dt / 2];
+    // 助走の灰色の帯は、塗り分けの上に重ねる（塗り分けを先に描く）
+    function lead(f) {
+      bands(f, 1, timeSpan);
+      el('rect', { x: f.x(t[1]), y: f.m.t, width: Math.max(0, f.x(S.leadIn) - f.x(t[1])), height: f.H - f.m.t - f.m.b, class: 'lead' }, f.plot);
+    }
 
     // r と v
     const f1 = frame('chartRV', 240, xr, extent([run.r.slice(1), run.v.slice(1)], 0.06), '時刻 t [秒]', '角度 [度]');
@@ -685,7 +740,7 @@ const DATA = /*DATA*/;
         timeCharts.forEach(g => { g.cross.setAttribute('x1', g.x(t[i])); g.cross.setAttribute('x2', g.x(t[i])); g.cross.setAttribute('visibility', 'visible'); });
         showTip(ev, 'フレーム ' + i + (i < run.e ? '（助走）' : '') + (rev[i] ? '　反転' : ''), [
           ['t', fmt(t[i], 4) + ' 秒'], ['r', fmt(run.r[i], 3) + '°'], ['v', fmt(run.v[i], 3) + '°'],
-          ['|ω|', fmt(absW[i], 2) + '°/秒'], ['s', fmt(run.s[i], 4)],
+          ['|ω|', fmt(absW[i], 2) + '°/秒'], ['s', fmt(run.s[i], 4)], ['s の式', regimeNames[regime[i]]],
           ['Δr', sig(run.dr[i]) + '°'], ['Δv', sig(run.dv[i]) + '°'], ['Δr·Δv', sig(prod[i])]]);
       });
       f.svg.addEventListener('pointerleave', () => { hideTip(); timeCharts.forEach(g => g.cross.setAttribute('visibility', 'hidden')); });
@@ -701,6 +756,8 @@ const DATA = /*DATA*/;
     // 止まる直前は Δr がとても小さく Δv/Δr が大きく振れるので、縦軸は ±Q で切る（切った点は三角で示す）
     const Q = 3, clip = q => Math.max(-Q, Math.min(Q, q));
     const f5 = frame('chartR', 240, [rg.start - 4, rg.end + 4], extent([pts.map(p => clip(p.q))], 0.1, true), '頭の向き r [度]', 'Δv/Δr');
+    // 塗り分け：フレーム i〜j の間に頭が動いた範囲（r[i−1]〜r[j]）。数えるフレーム（領域に入った後）だけ
+    bands(f5, run.e + 1, (i, j) => [Math.min(run.r[i - 1], run.r[j]), Math.max(run.r[i - 1], run.r[j])]);
     [rg.start, rg.end].forEach(v => el('line', { x1: f5.x(v), x2: f5.x(v), y1: f5.m.t, y2: f5.H - f5.m.b, class: 'border' }, f5.plot));
     [S.phi].concat(edges).forEach(v => { if (v > f5.xr[0] && v < f5.xr[1]) el('line', { x1: f5.x(v), x2: f5.x(v), y1: f5.m.t, y2: f5.H - f5.m.b, class: 'ref' }, f5.plot); });
     if (S.phi > f5.xr[0] && S.phi < f5.xr[1]) text('text', { x: f5.x(S.phi) + 4, y: f5.m.t + 12 }, 'φ', f5.plot);
@@ -719,7 +776,7 @@ const DATA = /*DATA*/;
       const i = best.i;
       showTip(ev, 'フレーム ' + i + (best.q < 0 ? '　反転' : ''), [
         ['r', fmt(run.r[i], 3) + '°'], ['Δv/Δr', sig(best.q)], ['Δr', sig(run.dr[i]) + '°'], ['Δv', sig(run.dv[i]) + '°'],
-        ['|ω|', fmt(absW[i], 2) + '°/秒'], ['s', fmt(run.s[i], 4)]]);
+        ['|ω|', fmt(absW[i], 2) + '°/秒'], ['s', fmt(run.s[i], 4)], ['s の式', regimeNames[regime[i]]]]);
     });
     f5.svg.addEventListener('pointerleave', hideTip);
   }

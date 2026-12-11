@@ -2,26 +2,32 @@
 // HeadMotionMeasurement.cs
 // ---------------------------------------------------------------------
 // 【このファイルの役割】
-//   HMD で記録したフレームログ（ExperimentLogger が書く *_frames.csv）から、
-//   頭の角加速度 α の大きさの分布を求めるクラスです。
-//   機械的サンプリング（ReversalSampling）で試す α を「適当に決めず、実測して決める」ために使います
-//   （2026-12 の教授の指摘）。
+//   頭の角加速度 α を「実測」するための計算をまとめたファイルです。
+//   機械的サンプリング（ReversalSampling）で試す α を、適当に決めず実測で決めるために使います
+//   （2026-12-11 の教授の指摘）。
+//
+//   ・AngularAccelerationEstimator … いまの α を毎フレーム求める（頭の動きの計測モードが画面に出す）
+//   ・AlphaPeaks                    … ある時間のあいだの、加速と減速のいちばん大きい α（ピーク）を覚える
+//   ・HeadMotionMeasurement         … 記録したフレームログ（1回の計測 = 1ファイル）からピークを読み、
+//                                      全部の記録のピークの最小・中央値・最大をまとめる
 //
 // 【α の求め方】
-//   ① 角速度 ω̄ は、本番と同じ AngularVelocityEstimator（直近 N フレームの平均）で求めます。
+//   ① 角速度 ω̄ は、本番と同じ AngularVelocityEstimator（直近 N フレームの平均）の値を使います。
 //   ② 角加速度は、N フレーム離れた ω̄ の差を時間で割ります：
 //        α_n = (ω̄_n − ω̄_{n−N}) / (t_n − t_{n−N})
 //      隣のフレームどうしの差にしないのは、HMD の小さな揺れで値が大きく振れるのを抑えるためです。
-//   ③ 頭がほぼ止まっているフレーム（|ω̄| < MinOmega）は、揺れだけなので使いません。
-//   ④ 速さが増えているフレーム（α と ω̄ が同じ符号）を「加速」、減っているフレームを「減速」に分け、
-//      それぞれの |α| の百分位（初期値は 50・90・99 パーセント）を求めます。
-//      この値を、サンプリングで試す α にします。
+//   ③ 速さが増えているとき（α と ω̄ が同じ符号）を「加速」、減っているときを「減速」と呼びます。
+//      頭がほぼ止まっているとき（|ω̄| < MinOmega）は揺れだけなので、どちらにも数えません。
+//
+// 【なぜピークを使うか】
+//   全フレームの α の平均や中央値は、回している途中の「ほぼ一定の速さ」のフレームに引っ張られ、
+//   振り始めや止まる瞬間の大きな α を表しません。反転が大きくなるのは α が大きいときなので、
+//   トリガーを引いていた間（1回の計測）ごとのピークを集め、その最小・中央値・最大を試す α にします。
 //
 // 【他のファイルとの関係】
-//   ExperimentLogger.cs … フレームログを書く（列 trial_time_s と r_deg を使う）
+//   Modes/HeadMotionMeasurementMode.cs … 計測モード（いまの α を出し、ピークを測り、フレームログを書く）
 //   ReversalSampling.cs … SamplingSettings.UseMeasurement で、ここの結果を α として使う
-//   Editor/ReversalSamplingMenu.cs … ExperimentData/AlphaMeasurement/ のフレームログを集めて、ここを呼ぶ
-//   Modes/AlphaMeasurementMode.cs … そのフレームログを記録する「角加速度（α）計測モード」
+//   Editor/ReversalSamplingMenu.cs … ExperimentData/HeadMotion/ のフレームログを集めて、ここを呼ぶ
 // =====================================================================
 
 using System;
@@ -31,88 +37,162 @@ using System.IO;
 
 namespace DynamicHighlights.Core
 {
-    /// <summary>フレームログから求めた、頭の動きの実測値です。</summary>
-    public class MeasuredHeadMotion
+    /// <summary>
+    /// 5フレーム平均の角速度 ω̄ の列から、いまの角加速度 α を求めます。
+    /// <para>使い方：毎フレーム AddSample(時刻, ω̄) を呼び、HasValue が true なら Alpha を読む。</para>
+    /// </summary>
+    public class AngularAccelerationEstimator
     {
-        public int Files;                  // 使ったフレームログの数
-        public int Frames;                 // 使ったフレームの数（加速 + 減速）
-        public float MinOmega;             // これより遅いフレームは使わなかった [度/秒]
-        public float[] Percentiles;        // 求めた百分位 [%]（例：50, 90, 99）
-        public float[] AccelerationAlphas; // 加速のフレームの |α| の百分位 [度/秒²]（Percentiles と同じ順）
-        public float[] DecelerationAlphas; // 減速のフレームの |α| の百分位 [度/秒²]
-        public int AccelerationFrames;     // 加速のフレームの数
-        public int DecelerationFrames;     // 減速のフレームの数
-        public float AccelerationMax;      // 加速の |α| の最大 [度/秒²]
-        public float DecelerationMax;      // 減速の |α| の最大 [度/秒²]
+        private readonly double[] _times;
+        private readonly float[] _omegas;
+        private int _count;   // これまでに入れた数（N + 1 個たまるまでは α が出ない）
+        private int _next;    // 次に書き込む場所（リングバッファ）
+
+        /// <summary>何フレーム離れた ω̄ の差をとるか（N）</summary>
+        public int FrameCount { get; }
+
+        /// <summary>α が求まっているか（N + 1 フレーム分たまったら true）</summary>
+        public bool HasValue { get; private set; }
+
+        /// <summary>いまの角加速度 α [度/秒²]（符号付き。右向きに速くなると正）</summary>
+        public float Alpha { get; private set; }
+
+        public AngularAccelerationEstimator(int frameCount)
+        {
+            FrameCount = Math.Max(1, frameCount);
+            _times = new double[FrameCount + 1];
+            _omegas = new float[FrameCount + 1];
+        }
+
+        public void Reset()
+        {
+            _count = 0;
+            _next = 0;
+            HasValue = false;
+            Alpha = 0f;
+        }
+
+        /// <summary>1フレーム分の時刻と ω̄ を入れます。</summary>
+        public void AddSample(double time, float omega)
+        {
+            _times[_next] = time;
+            _omegas[_next] = omega;
+            int newest = _next;
+            _next = (_next + 1) % _times.Length;
+            if (_count < _times.Length) _count++;
+            if (_count < _times.Length) return; // まだ N フレーム前の値が無い
+
+            int oldest = _next; // 次に上書きする場所 = いちばん古い値（N フレーム前）
+            double dt = _times[newest] - _times[oldest];
+            if (dt <= 1e-6) return;
+            Alpha = (float)((_omegas[newest] - _omegas[oldest]) / dt);
+            HasValue = true;
+        }
+
+        /// <summary>
+        /// 加速なら +1、減速なら −1、どちらでもない（ほぼ止まっている、α = 0）なら 0 を返します。
+        /// </summary>
+        public static int Classify(float omega, float alpha, float minOmega)
+        {
+            if (Math.Abs(omega) < minOmega || alpha == 0f) return 0;
+            return Math.Sign(alpha) == Math.Sign(omega) ? 1 : -1;
+        }
     }
 
     /// <summary>
-    /// HMD のフレームログから、頭の角加速度の分布を求めます。
+    /// ある時間のあいだの、加速と減速のピーク（いちばん大きい |α|）を覚えます。
+    /// </summary>
+    public class AlphaPeaks
+    {
+        /// <summary>加速のピーク [度/秒²]（まだ無ければ 0）</summary>
+        public float Acceleration { get; private set; }
+
+        /// <summary>減速のピーク [度/秒²]（まだ無ければ 0）</summary>
+        public float Deceleration { get; private set; }
+
+        public void Reset()
+        {
+            Acceleration = 0f;
+            Deceleration = 0f;
+        }
+
+        /// <summary>1フレーム分の ω̄ と α を入れます（ほぼ止まっているフレームは数えない）。</summary>
+        public void Add(float omega, float alpha, float minOmega)
+        {
+            int kind = AngularAccelerationEstimator.Classify(omega, alpha, minOmega);
+            if (kind > 0) Acceleration = Math.Max(Acceleration, Math.Abs(alpha));
+            else if (kind < 0) Deceleration = Math.Max(Deceleration, Math.Abs(alpha));
+        }
+    }
+
+    /// <summary>記録したフレームログから求めた、頭の動きの実測値です。</summary>
+    public class MeasuredHeadMotion
+    {
+        public int Files;                  // 使ったフレームログ（1回の計測）の数
+        public float MinOmega;             // これより遅いフレームは数えなかった [度/秒]
+        public string[] Labels;            // 値の名前（例：最小・中央値・最大）
+        public float[] AccelerationAlphas; // 加速のピークの最小・中央値・最大 [度/秒²]（Labels と同じ順）
+        public float[] DecelerationAlphas; // 減速のピークの最小・中央値・最大 [度/秒²]
+        public int AccelerationPeaks;      // 加速のピークがあった計測の数
+        public int DecelerationPeaks;      // 減速のピークがあった計測の数
+    }
+
+    /// <summary>
+    /// 記録したフレームログから、加速・減速のピークをまとめます。
     /// </summary>
     public static class HeadMotionMeasurement
     {
-        /// <summary>初期値の百分位 [%]</summary>
-        public static readonly float[] DefaultPercentiles = { 50f, 90f, 99f };
-
-        /// <summary>初期値の「止まっているとみなす速さ」[度/秒]</summary>
+        /// <summary>「止まっているとみなす速さ」[度/秒]。これより遅いフレームは α を数えない</summary>
         public const float DefaultMinOmega = 5f;
 
+        /// <summary>まとめる値の名前（ピークの最小・中央値・最大）</summary>
+        public static readonly string[] SummaryLabels = { "最小", "中央値", "最大" };
+
         /// <summary>
-        /// フレームログ（CSV）を読み、時刻 t [秒] と頭の向き r [度] の列を返します。
-        /// 列は見出しの名前（trial_time_s と r_deg）で探します。読めない行は飛ばします。
+        /// フレームログ（CSV）を1つ読み、その中の加速・減速のピークを返します。
+        /// 列は見出しの名前（omega_deg_per_s と alpha_deg_per_s2）で探します。α が空欄の行（まだ求まっていない）は飛ばします。
         /// </summary>
-        public static void ReadFrameLog(string path, List<double> times, List<float> yaws)
+        public static AlphaPeaks ReadPeaks(string path, float minOmega = DefaultMinOmega)
         {
-            times.Clear();
-            yaws.Clear();
+            var peaks = new AlphaPeaks();
             string[] lines = File.ReadAllLines(path);
-            if (lines.Length == 0) return;
+            if (lines.Length == 0) return peaks;
             string[] header = lines[0].Trim('﻿').Split(',');
-            int timeColumn = Array.IndexOf(header, "trial_time_s");
-            int yawColumn = Array.IndexOf(header, "r_deg");
-            if (timeColumn < 0 || yawColumn < 0) return;
+            int omegaColumn = Array.IndexOf(header, "omega_deg_per_s");
+            int alphaColumn = Array.IndexOf(header, "alpha_deg_per_s2");
+            if (omegaColumn < 0 || alphaColumn < 0) return peaks;
 
             for (int i = 1; i < lines.Length; i++)
             {
                 string[] cells = lines[i].Split(',');
-                if (cells.Length <= Math.Max(timeColumn, yawColumn)) continue;
-                if (!double.TryParse(cells[timeColumn], NumberStyles.Float, CultureInfo.InvariantCulture, out double t)) continue;
-                if (!float.TryParse(cells[yawColumn], NumberStyles.Float, CultureInfo.InvariantCulture, out float r)) continue;
-                times.Add(t);
-                yaws.Add(r);
+                if (cells.Length <= Math.Max(omegaColumn, alphaColumn)) continue;
+                if (!float.TryParse(cells[omegaColumn], NumberStyles.Float, CultureInfo.InvariantCulture, out float omega)) continue;
+                if (!float.TryParse(cells[alphaColumn], NumberStyles.Float, CultureInfo.InvariantCulture, out float alpha)) continue;
+                peaks.Add(omega, alpha, minOmega);
             }
+            return peaks;
         }
 
         /// <summary>
-        /// 1本のログ（t と r の列）から角加速度を求め、加速・減速に分けて |α| を追加します。
+        /// 頭の向き r の列から、本番と同じ計算（5フレーム平均の ω̄ → α）でピークを求めます（テストや確認用）。
         /// </summary>
-        public static void CollectAlphas(IList<double> times, IList<float> yaws, int frameCount, float minOmega,
-                                         List<float> accelerations, List<float> decelerations)
+        public static AlphaPeaks PeaksFromYaw(IList<double> times, IList<float> yaws, int frameCount, float minOmega = DefaultMinOmega)
         {
-            var estimator = new AngularVelocityEstimator(frameCount);
-            var omegas = new List<float>(times.Count);
+            var velocity = new AngularVelocityEstimator(frameCount);
+            var acceleration = new AngularAccelerationEstimator(frameCount);
+            var peaks = new AlphaPeaks();
             for (int i = 0; i < times.Count; i++)
             {
-                estimator.AddSample(times[i], yaws[i]);
-                omegas.Add(estimator.Omega);
+                velocity.AddSample(times[i], yaws[i]);
+                acceleration.AddSample(times[i], velocity.Omega);
+                if (acceleration.HasValue) peaks.Add(velocity.Omega, acceleration.Alpha, minOmega);
             }
-
-            // ω̄ がそろうのは N + 1 フレーム目（番号 N）から。そこから N フレーム離れた差を使う
-            for (int n = 2 * frameCount; n < times.Count; n++)
-            {
-                double dt = times[n] - times[n - frameCount];
-                if (dt <= 1e-6) continue;
-                float omega = omegas[n];
-                if (Math.Abs(omega) < minOmega) continue; // ほぼ止まっている（揺れだけ）
-                float alpha = (float)((omegas[n] - omegas[n - frameCount]) / dt);
-                if (alpha == 0f) continue;
-                if (Math.Sign(alpha) == Math.Sign(omega)) accelerations.Add(Math.Abs(alpha));
-                else decelerations.Add(Math.Abs(alpha));
-            }
+            return peaks;
         }
 
         /// <summary>
         /// 並べ替え済みの列の百分位 p [%] を、線形補間で返します（列が空なら 0）。
+        /// 0 なら最小、50 なら中央値、100 なら最大です。
         /// </summary>
         public static float Percentile(List<float> sorted, float p)
         {
@@ -125,49 +205,43 @@ namespace DynamicHighlights.Core
         }
 
         /// <summary>
-        /// 複数のフレームログから、加速・減速の |α| の百分位を求めます。
-        /// 使えるフレームが1つも無ければ null を返します。
+        /// 複数のフレームログ（1つ = 1回の計測）からピークを読み、まとめます。
+        /// 加速・減速のどちらかのピークが1つも無ければ null を返します。
         /// </summary>
-        public static MeasuredHeadMotion Measure(IEnumerable<string> paths, int frameCount,
-                                                 float[] percentiles = null, float minOmega = DefaultMinOmega)
+        public static MeasuredHeadMotion Measure(IEnumerable<string> paths, float minOmega = DefaultMinOmega)
         {
-            percentiles = percentiles ?? DefaultPercentiles;
-            var accelerations = new List<float>();
-            var decelerations = new List<float>();
-            var times = new List<double>();
-            var yaws = new List<float>();
-            int files = 0;
-            foreach (string path in paths)
-            {
-                ReadFrameLog(path, times, yaws);
-                if (times.Count == 0) continue;
-                files++;
-                CollectAlphas(times, yaws, frameCount, minOmega, accelerations, decelerations);
-            }
-            return Summarize(accelerations, decelerations, files, percentiles, minOmega);
+            var list = new List<AlphaPeaks>();
+            foreach (string path in paths) list.Add(ReadPeaks(path, minOmega));
+            return Summarize(list, minOmega);
         }
 
         /// <summary>
-        /// 集めた |α| の列から、百分位などをまとめます（加速・減速のどちらかが空なら null）。
+        /// 計測ごとのピークの一覧から、加速・減速それぞれのピークの最小・中央値・最大をまとめます。
+        /// ピークが 0（その計測では加速・減速が無かった）の計測は除きます。
         /// </summary>
-        public static MeasuredHeadMotion Summarize(List<float> accelerations, List<float> decelerations, int files,
-                                                   float[] percentiles, float minOmega)
+        public static MeasuredHeadMotion Summarize(IList<AlphaPeaks> runs, float minOmega = DefaultMinOmega)
         {
+            var accelerations = new List<float>();
+            var decelerations = new List<float>();
+            foreach (AlphaPeaks run in runs)
+            {
+                if (run.Acceleration > 0f) accelerations.Add(run.Acceleration);
+                if (run.Deceleration > 0f) decelerations.Add(run.Deceleration);
+            }
             if (accelerations.Count == 0 || decelerations.Count == 0) return null;
             accelerations.Sort();
             decelerations.Sort();
+
+            float[] percentiles = { 0f, 50f, 100f }; // 最小・中央値・最大
             var result = new MeasuredHeadMotion
             {
-                Files = files,
-                Frames = accelerations.Count + decelerations.Count,
+                Files = runs.Count,
                 MinOmega = minOmega,
-                Percentiles = (float[])percentiles.Clone(),
+                Labels = (string[])SummaryLabels.Clone(),
                 AccelerationAlphas = new float[percentiles.Length],
                 DecelerationAlphas = new float[percentiles.Length],
-                AccelerationFrames = accelerations.Count,
-                DecelerationFrames = decelerations.Count,
-                AccelerationMax = accelerations[accelerations.Count - 1],
-                DecelerationMax = decelerations[decelerations.Count - 1],
+                AccelerationPeaks = accelerations.Count,
+                DecelerationPeaks = decelerations.Count,
             };
             for (int i = 0; i < percentiles.Length; i++)
             {

@@ -125,7 +125,7 @@ namespace DynamicHighlights.Core
         /// 加速の動きで試す角加速度 α [度/秒²]。
         /// <para>
         /// α は実測して決めます（2026-12 の教授の指摘）。HMD のフレームログがあれば、メニューが
-        /// HeadMotionMeasurement で |α| の分布を求め、その百分位の値をここに入れます。
+        /// HeadMotionMeasurement で計測ごとの加速・減速のピークを集め、その最小・中央値・最大をここに入れます。
         /// 実測のログが無いあいだは、下の仮の値（ReversalSampling.ProvisionalAlphas）を使い、レポートにそのことを書きます。
         /// </para>
         /// </summary>
@@ -141,14 +141,14 @@ namespace DynamicHighlights.Core
         public MeasuredHeadMotion Measurement;
 
         /// <summary>
-        /// 実測の結果から、試す α を決めます（加速・減速それぞれ、|α| の百分位の値）。
+        /// 実測の結果から、試す α を決めます（加速・減速それぞれ、計測ごとのピークの最小・中央値・最大）。
         /// </summary>
         public void UseMeasurement(MeasuredHeadMotion measurement)
         {
             Measurement = measurement;
             AccelerationAlphas = (float[])measurement.AccelerationAlphas.Clone();
             DecelerationAlphas = (float[])measurement.DecelerationAlphas.Clone();
-            AlphaSource = $"実測（フレームログ {measurement.Files} 個・{measurement.Frames} フレーム）の |α| の百分位";
+            AlphaSource = $"実測（頭の動きの計測 {measurement.Files} 回）のピークの最小・中央値・最大";
         }
     }
 

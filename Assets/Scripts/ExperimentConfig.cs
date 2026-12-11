@@ -77,7 +77,7 @@ namespace DynamicHighlights
         [FormerlySerializedAs("minSlope")] // 以前の項目名（minSlope）で保存された値を引き継ぐ
         public float referenceSlope = 0.55f;
 
-        [Tooltip("ω_std：標準角速度 [度/秒]。ふつうに見回すときの速さ。この速さ以上では、動的制御は元研究と同じ強さになり、これより遅いと弱くなります。\n「標準角速度測定モード」で測った値に合わせてください（初期値は測定した 45）。")]
+        [Tooltip("ω_std：標準角速度 [度/秒]。ふつうに見回すときの速さ。この速さ以上では、動的制御は元研究と同じ強さになり、これより遅いと弱くなります。\n「頭の動きの計測モード」で測った値に合わせてください（初期値は測定した 45）。")]
         [Min(1f)]
         public float standardOmega = 45f;
 

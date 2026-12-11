@@ -143,13 +143,10 @@ namespace DynamicHighlights.EditorTools
             candidate.flow = flow;
             flow.candidateMode = candidate;
 
-            var measurement = system.AddComponent<StandardOmegaMeasurementMode>();
+            var measurement = system.AddComponent<HeadMotionMeasurementMode>();
             measurement.flow = flow;
             flow.measurementMode = measurement;
 
-            var alpha = system.AddComponent<AlphaMeasurementMode>();
-            alpha.flow = flow;
-            flow.alphaMode = alpha;
 
             var hud = system.AddComponent<DebugHud>();
             hud.controller = controller;

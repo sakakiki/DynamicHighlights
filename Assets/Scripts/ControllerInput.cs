@@ -16,7 +16,7 @@
 //   <XRController> は「VR のコントローラーすべて」という意味の指定です。
 //
 // 【他のファイルとの関係】
-//   StandardOmegaMeasurementMode.cs（測定）と CandidateEvaluationMode.cs（採点）が読み取ります。
+//   HeadMotionMeasurementMode.cs（計測）と CandidateEvaluationMode.cs（採点）が読み取ります。
 //   [DefaultExecutionOrder(-200)] で、他のスクリプトより先に「このフレームの押され方」を調べます。
 // =====================================================================
 

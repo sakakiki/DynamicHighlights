@@ -33,7 +33,7 @@
 //            1 = 通常（制御なし）、2 = 先行研究、3 = 動的制御（押すたびに影響度 k が次の値になる）
 //
 // 【試行の準備は他のモードでも使う】
-//   Setup 画面から追加モード（標準角速度測定など。Scripts/Modes/）も始められます。モードが動いている間は
+//   Setup 画面から追加モード（頭の動きの計測など。Scripts/Modes/）も始められます。モードが動いている間は
 //   実験の操作を受け付けず、実験者パネルはそのモードの画面になります。
 //   PrepareTrialScene() / MeasureGaze() / ResetScene() は、影響度候補値評価モードでも使います
 //   （同じ手順で試行を行うため）。
@@ -89,11 +89,8 @@ namespace DynamicHighlights
         [Tooltip("影響度候補値評価モード")]
         public CandidateEvaluationMode candidateMode;
 
-        [Tooltip("標準角速度測定モード")]
-        public StandardOmegaMeasurementMode measurementMode;
-
-        [Tooltip("角加速度（α）計測モード（無いシーンでは、実行時に自動で付けます）")]
-        public AlphaMeasurementMode alphaMode;
+        [Tooltip("頭の動きの計測モード（標準角速度 ω_std と角加速度 α）")]
+        public HeadMotionMeasurementMode measurementMode;
 
         [Header("■ 被験者")]
         [Tooltip("被験者ID（例：P01）。数字の部分でパターンと条件の順番が決まります。")]
@@ -116,7 +113,7 @@ namespace DynamicHighlights
         /// <summary>動いている追加モード（無ければ null）</summary>
         public ExperimentModeBase ActiveMode => Modes.FirstOrDefault(m => m != null && m.IsActive);
 
-        private IEnumerable<ExperimentModeBase> Modes => new ExperimentModeBase[] { candidateMode, measurementMode, alphaMode };
+        private IEnumerable<ExperimentModeBase> Modes => new ExperimentModeBase[] { candidateMode, measurementMode };
 
         private List<PlannedTrial> _trials = new List<PlannedTrial>(); // この被験者の試行の一覧
         private int _trialIndex;      // いま何番目の試行か（0 から数える）
@@ -127,16 +124,6 @@ namespace DynamicHighlights
         // =================================================================
         // Unity が自動で呼ぶ関数
         // =================================================================
-
-        private void Awake()
-        {
-            // 角加速度（α）計測モードは後から追加したので、古いシーン（部品が無い）でも使えるように、ここで付ける
-            if (alphaMode == null && headDisplay != null && controllerInput != null)
-            {
-                alphaMode = gameObject.AddComponent<AlphaMeasurementMode>();
-                alphaMode.flow = this;
-            }
-        }
 
         private void Start()
         {

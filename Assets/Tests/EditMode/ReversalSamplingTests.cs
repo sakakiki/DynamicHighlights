@@ -9,7 +9,7 @@
 //   ・動きの作り方（Δt が 1/90 秒、領域の端から端まで動く、左向きは右向きの逆）
 //   ・1フレームの計算が本番と同じ順番（ω → s → 幅 → v）になっていること
 //   ・s が一定（先行研究）の定速では反転しないこと
-//   ・α を指定した動き（ω_max = √(2αD)）と、実測のログから α を求める計算（HeadMotionMeasurement）
+//   ・α を指定した動き（ω_max = √(2αD)）と、実測から α を求める計算（HeadMotionMeasurement：いまの α、計測ごとのピーク、その最小・中央値・最大）
 // =====================================================================
 
 using System.Collections.Generic;
@@ -216,7 +216,7 @@ namespace DynamicHighlights.Tests
         }
 
         [Test]
-        public void 一定の加速と減速のログからαが求まる()
+        public void 一定の加速と減速のログから加速と減速のピークが求まる()
         {
             // 90Hz のログ：0.5 秒止まる → α = 300 で 0.5 秒加速 → α = 300 で 0.5 秒減速 → 0.5 秒止まる
             const double dt = 1.0 / 90.0, a = 300.0;
@@ -232,14 +232,71 @@ namespace DynamicHighlights.Tests
                 times.Add(t);
                 yaws.Add((float)r);
             }
-            var accelerations = new List<float>();
-            var decelerations = new List<float>();
-            HeadMotionMeasurement.CollectAlphas(times, yaws, 5, HeadMotionMeasurement.DefaultMinOmega, accelerations, decelerations);
-            MeasuredHeadMotion m = HeadMotionMeasurement.Summarize(accelerations, decelerations, 1, new[] { 50f }, HeadMotionMeasurement.DefaultMinOmega);
+            AlphaPeaks peaks = HeadMotionMeasurement.PeaksFromYaw(times, yaws, 5);
+            // 加速・減速の途中では、ちょうど α = 300 になる（切り替わりの前後は平均で小さくなるだけ）
+            Assert.AreEqual(300f, peaks.Acceleration, 1f);
+            Assert.AreEqual(300f, peaks.Deceleration, 1f);
+        }
+
+        [Test]
+        public void 角加速度はNフレーム離れたωの差()
+        {
+            var estimator = new AngularAccelerationEstimator(5);
+            for (int n = 0; n < 5; n++)
+            {
+                estimator.AddSample(n * 0.01, 10f + 2f * n); // ω が 1 フレーム（0.01 秒）に 2 ずつ増える → α = 200
+                Assert.IsFalse(estimator.HasValue);         // N + 1 個たまるまでは出ない
+            }
+            estimator.AddSample(0.05, 20f);
+            Assert.IsTrue(estimator.HasValue);
+            Assert.AreEqual(200f, estimator.Alpha, 1e-2f);
+            // 左向き（ω が負）で速さが増える → α も負で、「加速」と判定する
+            Assert.AreEqual(1, AngularAccelerationEstimator.Classify(-30f, -200f, 5f));
+            Assert.AreEqual(-1, AngularAccelerationEstimator.Classify(-30f, 200f, 5f));
+            Assert.AreEqual(0, AngularAccelerationEstimator.Classify(2f, 200f, 5f)); // ほぼ止まっている
+        }
+
+        [Test]
+        public void 計測ごとのピークの最小と中央値と最大をまとめる()
+        {
+            AlphaPeaks Run(float acceleration, float deceleration)
+            {
+                var p = new AlphaPeaks();
+                p.Add(30f, acceleration, 5f);     // 右向きで速くなる → 加速
+                p.Add(30f, -deceleration, 5f);    // 右向きで遅くなる → 減速
+                return p;
+            }
+            var runs = new List<AlphaPeaks> { Run(100f, 400f), Run(300f, 200f), Run(200f, 600f), new AlphaPeaks() };
+            MeasuredHeadMotion m = HeadMotionMeasurement.Summarize(runs);
             Assert.IsNotNull(m);
-            // 加速・減速の真ん中あたりでは、ちょうど α = 300 になる（切り替わりの前後だけ平均でずれる）
-            Assert.AreEqual(300f, m.AccelerationAlphas[0], 1f);
-            Assert.AreEqual(300f, m.DecelerationAlphas[0], 1f);
+            Assert.AreEqual(4, m.Files);
+            Assert.AreEqual(3, m.AccelerationPeaks); // ピークの無い計測は除く
+            CollectionAssert.AreEqual(new[] { 100f, 200f, 300f }, m.AccelerationAlphas);
+            CollectionAssert.AreEqual(new[] { 200f, 400f, 600f }, m.DecelerationAlphas);
+            Assert.IsNull(HeadMotionMeasurement.Summarize(new List<AlphaPeaks> { new AlphaPeaks() }));
+        }
+
+        [Test]
+        public void フレームログからピークを読む()
+        {
+            string path = System.IO.Path.GetTempFileName();
+            try
+            {
+                System.IO.File.WriteAllText(path,
+                    "frame,trial_time_s,r_deg,omega_deg_per_s,alpha_deg_per_s2\n" +
+                    "0,0.0000,0.000,0.000,\n" +        // α がまだ無い行は飛ばす
+                    "1,0.0111,0.100,20.000,350.0\n" +
+                    "2,0.0222,0.300,40.000,500.0\n" +
+                    "3,0.0333,0.600,30.000,-800.0\n" +
+                    "4,0.0444,0.700,3.000,-900.0\n");  // ほぼ止まっている行は数えない
+                AlphaPeaks peaks = HeadMotionMeasurement.ReadPeaks(path);
+                Assert.AreEqual(500f, peaks.Acceleration, 1e-3f);
+                Assert.AreEqual(800f, peaks.Deceleration, 1e-3f);
+            }
+            finally
+            {
+                System.IO.File.Delete(path);
+            }
         }
 
         [Test]
@@ -248,7 +305,7 @@ namespace DynamicHighlights.Tests
             var settings = new SamplingSettings();
             var measured = new MeasuredHeadMotion
             {
-                Files = 2, Frames = 100, Percentiles = new[] { 50f, 90f },
+                Files = 2, Labels = new[] { "最小", "最大" },
                 AccelerationAlphas = new[] { 120f, 400f }, DecelerationAlphas = new[] { 90f, 350f },
             };
             settings.UseMeasurement(measured);

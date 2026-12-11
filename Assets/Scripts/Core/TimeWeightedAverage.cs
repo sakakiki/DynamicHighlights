@@ -12,7 +12,7 @@
 //   （たとえば 0.01 秒の間 100°/秒、0.03 秒の間 20°/秒なら、平均は (1 + 0.6) / 0.04 = 40°/秒）
 //
 // 【他のファイルとの関係】
-//   StandardOmegaMeasurementMode.cs が使います。計算だけなので EditMode テストで確かめられます。
+//   HeadMotionMeasurementMode.cs（頭の動きの計測モード）が使います。計算だけなので EditMode テストで確かめられます。
 // =====================================================================
 
 namespace DynamicHighlights.Core

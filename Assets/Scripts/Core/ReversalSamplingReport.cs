@@ -233,11 +233,9 @@ namespace DynamicHighlights.Core
             }
             b.Append("{files:").Append(m.Files)
              .Append(",minOmega:").Append(F(m.MinOmega, "0.##"))
-             .Append(",accN:").Append(m.AccelerationFrames)
-             .Append(",decN:").Append(m.DecelerationFrames)
-             .Append(",accMax:").Append(F(m.AccelerationMax, "0.#"))
-             .Append(",decMax:").Append(F(m.DecelerationMax, "0.#"));
-            Floats("pct", m.Percentiles);
+             .Append(",accN:").Append(m.AccelerationPeaks)
+             .Append(",decN:").Append(m.DecelerationPeaks)
+             .Append(",labels:[").Append(string.Join(",", Array.ConvertAll(m.Labels, Js))).Append(']');
             Floats("acc", m.AccelerationAlphas);
             Floats("dec", m.DecelerationAlphas);
             b.Append('}');
@@ -572,12 +570,12 @@ const DATA = /*DATA*/;
     const M = S.measured;
     if (!M) {
       html('strong', null, '仮の値です（まだ実測していません）。', box);
-      html('span', null, '加速・減速とも α = ' + acc.join('・') + '°/秒²。実験者パネルの「角加速度（α）計測モード」で頭の動きを記録したら（ExperimentData/AlphaMeasurement/）、メニューを実行し直すと、実測した |α| の百分位に置き換わります。この版の結果は、結論には使わないでください。', box);
+      html('span', null, '加速・減速とも α = ' + acc.join('・') + '°/秒²。実験者パネルの「頭の動きの計測モード」でトリガーを引きながら頭を動かして記録したら（ExperimentData/HeadMotion/）、メニューを実行し直すと、実測したピークに置き換わります。この版の結果は、結論には使わないでください。', box);
       return;
     }
-    html('span', null, S.alphaSource + '。頭の向き r の5フレーム平均の角速度 ω̄ から、5フレーム離れた差で α を求め、|ω̄| < ' + M.minOmega +
-      '°/秒（ほぼ止まっている）のフレームを除いて、速さが増えている「加速」（' + M.accN + ' フレーム）と減っている「減速」（' + M.decN + ' フレーム）に分けました。' +
-      'それぞれの ' + M.pct.join('・') + ' パーセントの値を使います：加速 ' + acc.join('・') + '°/秒²、減速 ' + dec.join('・') + '°/秒²（最大は加速 ' + M.accMax + '、減速 ' + M.decMax + '°/秒²）。', box);
+    html('span', null, S.alphaSource + '。トリガーを引いていた間（1回の計測）ごとに、加速と減速のいちばん大きい α（ピーク）を求め、そのピークの ' + M.labels.join('・') +
+      'を使います：加速 ' + acc.join('・') + '°/秒²（' + M.accN + ' 回分のピークから）、減速 ' + dec.join('・') + '°/秒²（' + M.decN + ' 回分）。' +
+      'α は、5フレーム平均の角速度 ω̄ の5フレーム離れた差から求め、|ω̄| < ' + M.minOmega + '°/秒（ほぼ止まっている）のフレームは数えていません。', box);
   })();
 
   // ---------- 一覧（ヒートマップの表） ----------

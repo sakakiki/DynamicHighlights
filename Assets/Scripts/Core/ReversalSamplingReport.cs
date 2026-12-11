@@ -572,7 +572,7 @@ const DATA = /*DATA*/;
     const M = S.measured;
     if (!M) {
       html('strong', null, '仮の値です（まだ実測していません）。', box);
-      html('span', null, '加速・減速とも α = ' + acc.join('・') + '°/秒²。HMD のフレームログ（ExperimentData/*_frames.csv）が集まったら、メニューを実行し直すと、実測した |α| の百分位に置き換わります。この版の結果は、結論には使わないでください。', box);
+      html('span', null, '加速・減速とも α = ' + acc.join('・') + '°/秒²。実験者パネルの「角加速度（α）計測モード」で頭の動きを記録したら（ExperimentData/AlphaMeasurement/）、メニューを実行し直すと、実測した |α| の百分位に置き換わります。この版の結果は、結論には使わないでください。', box);
       return;
     }
     html('span', null, S.alphaSource + '。頭の向き r の5フレーム平均の角速度 ω̄ から、5フレーム離れた差で α を求め、|ω̄| < ' + M.minOmega +

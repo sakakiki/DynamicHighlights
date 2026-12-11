@@ -20,7 +20,8 @@
 // 【他のファイルとの関係】
 //   ExperimentLogger.cs … フレームログを書く（列 trial_time_s と r_deg を使う）
 //   ReversalSampling.cs … SamplingSettings.UseMeasurement で、ここの結果を α として使う
-//   Editor/ReversalSamplingMenu.cs … ExperimentData/ のフレームログを集めて、ここを呼ぶ
+//   Editor/ReversalSamplingMenu.cs … ExperimentData/AlphaMeasurement/ のフレームログを集めて、ここを呼ぶ
+//   Modes/AlphaMeasurementMode.cs … そのフレームログを記録する「角加速度（α）計測モード」
 // =====================================================================
 
 using System;

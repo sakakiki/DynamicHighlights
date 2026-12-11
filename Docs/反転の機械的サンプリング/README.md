@@ -36,7 +36,8 @@ Unity のメニュー「DynamicHighlights → 反転の機械的サンプリン�
 
 α は「適当に決めず、実測して決める」方針です（2026-12-11 の教授の指摘）。
 
-- Unity のメニューを押したとき、`ExperimentData/` に HMD のフレームログ（`*_frames.csv`）があれば、`Assets/Scripts/Core/HeadMotionMeasurement.cs` でそこから α を求めます。
+- 実験者パネルの「角加速度（α）計測モード」（使い方ガイド 5.9）で頭の動きを記録します。記録は `ExperimentData/AlphaMeasurement/*_frames.csv` に保存されます。
+- Unity のメニューを押したとき、そのフォルダにフレームログがあれば、`Assets/Scripts/Core/HeadMotionMeasurement.cs` でそこから α を求めます。
   - 頭の向き r から、本番と同じ5フレーム平均の角速度 ω̄ を求め、5フレーム離れた ω̄ の差を時間で割って α とします。
   - \|ω̄\| < 5°/秒（ほぼ止まっていて、揺れだけ）のフレームは使いません。
   - 速さが増えているフレームを「加速」、減っているフレームを「減速」に分け、それぞれの \|α\| の 50・90・99 パーセントの値を、試す α にします。

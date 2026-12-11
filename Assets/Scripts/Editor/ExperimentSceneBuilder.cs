@@ -147,6 +147,10 @@ namespace DynamicHighlights.EditorTools
             measurement.flow = flow;
             flow.measurementMode = measurement;
 
+            var alpha = system.AddComponent<AlphaMeasurementMode>();
+            alpha.flow = flow;
+            flow.alphaMode = alpha;
+
             var hud = system.AddComponent<DebugHud>();
             hud.controller = controller;
             hud.config = config;

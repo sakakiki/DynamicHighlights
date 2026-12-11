@@ -92,6 +92,9 @@ namespace DynamicHighlights
         [Tooltip("標準角速度測定モード")]
         public StandardOmegaMeasurementMode measurementMode;
 
+        [Tooltip("角加速度（α）計測モード（無いシーンでは、実行時に自動で付けます）")]
+        public AlphaMeasurementMode alphaMode;
+
         [Header("■ 被験者")]
         [Tooltip("被験者ID（例：P01）。数字の部分でパターンと条件の順番が決まります。")]
         public string participantId = "P01";
@@ -113,7 +116,7 @@ namespace DynamicHighlights
         /// <summary>動いている追加モード（無ければ null）</summary>
         public ExperimentModeBase ActiveMode => Modes.FirstOrDefault(m => m != null && m.IsActive);
 
-        private IEnumerable<ExperimentModeBase> Modes => new ExperimentModeBase[] { candidateMode, measurementMode };
+        private IEnumerable<ExperimentModeBase> Modes => new ExperimentModeBase[] { candidateMode, measurementMode, alphaMode };
 
         private List<PlannedTrial> _trials = new List<PlannedTrial>(); // この被験者の試行の一覧
         private int _trialIndex;      // いま何番目の試行か（0 から数える）
@@ -124,6 +127,16 @@ namespace DynamicHighlights
         // =================================================================
         // Unity が自動で呼ぶ関数
         // =================================================================
+
+        private void Awake()
+        {
+            // 角加速度（α）計測モードは後から追加したので、古いシーン（部品が無い）でも使えるように、ここで付ける
+            if (alphaMode == null && headDisplay != null && controllerInput != null)
+            {
+                alphaMode = gameObject.AddComponent<AlphaMeasurementMode>();
+                alphaMode.flow = this;
+            }
+        }
 
         private void Start()
         {

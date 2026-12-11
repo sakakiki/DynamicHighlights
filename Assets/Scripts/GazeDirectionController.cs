@@ -30,6 +30,9 @@
 //     こうすると、頭の動きと映像のズレ（遅延）が小さくなり、酔いにくくなります。
 //     （HMD が無い模擬操作のときは BeforeRender の更新は来ないので LateUpdate だけで動きます）
 //
+//   ・ω の時刻：HMD を使っているときは、r と同じ「HMD の表示時刻」（Core/DisplayClock.cs）を使います。
+//     描画が遅れたフレームで r が先へ飛んでも、時刻も同じだけ進むので ω が跳ねません（2026-12-11 の修正）。
+//
 //   [DefaultExecutionOrder(-100)] は「他のスクリプトより先に実行する」という指定です。
 //   これにより、ExperimentFlow（ログ記録）より先に、このフレームの r, v, ω, s が計算されます。
 //
@@ -86,8 +89,22 @@ namespace DynamicHighlights
         /// <summary>仮想視線方向 v [度]（画面に映っている向き）</summary>
         public float VirtualYaw { get; private set; }
 
-        /// <summary>角速度 ω [度/秒]</summary>
+        /// <summary>
+        /// 角速度 ω [度/秒]。HMD を使っているときは、r と同じ「表示時刻」（Core/DisplayClock.cs）で求めます。
+        /// </summary>
         public float Omega { get; private set; }
+
+        /// <summary>ω を求めたときの時刻 [秒]（表示時刻か Unity の時刻か は UsesDisplayTime で分かる）</summary>
+        public double OmegaTime { get; private set; }
+
+        /// <summary>ω の時刻に表示時刻を使っているか（HMD を使っているとき true。模擬操作・自動再生では false）</summary>
+        public bool UsesDisplayTime { get; private set; }
+
+        /// <summary>
+        /// 確認用：修正前と同じ Unity の時刻（Time.timeAsDouble）で求めた ω [度/秒]。制御には使わない。
+        /// ログに並べて書き、表示時刻に替えた効果を確かめるためのもの（2026-12-11）。
+        /// </summary>
+        public float OmegaUnityTime { get; private set; }
 
         /// <summary>見どころ範囲内の傾き s（1 = 制御なし）</summary>
         public float Slope { get; private set; } = 1f;
@@ -156,6 +173,9 @@ namespace DynamicHighlights
         // =================================================================
 
         private AngularVelocityEstimator _estimator; // 角速度 ω を推定する計算機
+        private AngularVelocityEstimator _unityTimeEstimator; // 確認用：Unity の時刻で ω を求める計算機（制御には使わない）
+        private readonly DisplayClock _displayClock = new DisplayClock(); // HMD の表示時刻を組み立てる時計
+        private double _lastUnitySampleTime = double.NegativeInfinity;  // 確認用の計算機に最後に記録した Unity の時刻
         private float _startYawRaw;   // リセンターしたときの HMD のヨー角（これを r = 0° とする）
         private float _lastRawYaw;    // 前回の HMD のヨー角（真上を向いたときの予備）
         private bool _needsRecenter = true; // 最初のフレームで自動的にリセンターする
@@ -237,6 +257,7 @@ namespace DynamicHighlights
         {
             int frames = config != null ? config.velocityFrameCount : 5;
             _estimator = new AngularVelocityEstimator(frames);
+            _unityTimeEstimator = new AngularVelocityEstimator(frames);
         }
 
         // =================================================================
@@ -271,6 +292,9 @@ namespace DynamicHighlights
                 VirtualYaw = 0f;
                 _estimator.Reset();
                 Omega = 0f;
+                _unityTimeEstimator.Reset();
+                OmegaUnityTime = 0f;
+                _lastUnitySampleTime = double.NegativeInfinity;
                 _lastSampleTime = double.NegativeInfinity; // 次のフレームは必ず角速度の計算機に記録する
                 _needsRecenter = false;
             }
@@ -283,14 +307,38 @@ namespace DynamicHighlights
             // ---- ③ 角速度 ω を求める（1フレームに1回）----
             if (updateVelocity)
             {
-                // Time.timeAsDouble：ゲーム開始からの「ゲーム内時間」[秒]。
-                // ふだん（Time.timeScale = 1）は現実の時間と同じです。
-                // カメラ挙動チェックのスロー再生（Time.timeScale を 0.25 などにする）では、
-                // ゲーム内時間がゆっくり進むので、映像はゆっくりでも ω は「本来の速さ」で計算されます。
-                // （現実の時間 Time.unscaledTimeAsDouble を使うと、スロー再生中は ω も遅くなってしまう）
-                double now = Time.timeAsDouble;
+                // 【ω の時刻をどれにするか】
+                // ・HMD を使っているとき：r と同じ「表示時刻」（HMD が報告する画面の更新の速さから組み立てる。
+                //   Core/DisplayClock.cs）。r は「その絵が表示される予定の時刻」の頭の向きなので、時刻もそろえる。
+                //   描画が間に合わないフレームでは、表示が画面の更新の数回分先になり r もその分先へ進むが、
+                //   表示時刻も同じだけ進むので ω が跳ねない（2026-12-11 の調査）。
+                // ・模擬操作・カメラ挙動チェックの自動再生：Time.timeAsDouble（ゲーム開始からの「ゲーム内時間」）。
+                //   スロー再生（Time.timeScale を 0.25 などにする）では、ゲーム内時間がゆっくり進むので、
+                //   映像はゆっくりでも ω は「本来の速さ」で計算されます。
+                bool useDisplayTime = headPose.IsHmdActive;
+                if (useDisplayTime != UsesDisplayTime)
+                {
+                    // 時刻の基準が変わった（HMD をつないだ・外した）ので、角速度の計算はやり直す
+                    _estimator.Reset();
+                    Omega = 0f;
+                    _lastSampleTime = double.NegativeInfinity;
+                    UsesDisplayTime = useDisplayTime;
+                }
 
-                // ゲーム内時間が進んでいないフレーム（カメラ挙動チェックの一時停止中など）では、
+                double now;
+                if (useDisplayTime)
+                {
+                    if (!_displayClock.Started) _displayClock.Start(Time.unscaledTimeAsDouble);
+                    float? refresh = XRFrameStats.TryGetRefreshRate(out float hz) ? hz : (float?)null;
+                    now = _displayClock.Advance(refresh, Time.unscaledDeltaTime);
+                }
+                else
+                {
+                    _displayClock.Stop();
+                    now = Time.timeAsDouble;
+                }
+
+                // 時刻が進んでいないフレーム（カメラ挙動チェックの一時停止中など）では、
                 // 角速度の計算機に記録せず、ω は前の値のまま保ちます。
                 // もし記録してしまうと「同じ時刻のデータ」ばかりになって速さが計算できなくなり、
                 // ω = 0 → s = 1 となって、止めているはずなのに視界が動いてしまいます。
@@ -298,7 +346,17 @@ namespace DynamicHighlights
                 {
                     _estimator.AddSample(now, r);
                     Omega = _estimator.Omega;
+                    OmegaTime = now;
                     _lastSampleTime = now;
+                }
+
+                // 確認用：修正前と同じ Unity の時刻でも ω を求めておく（ログで比べるため。制御には使わない）
+                double unityNow = Time.timeAsDouble;
+                if (unityNow > _lastUnitySampleTime)
+                {
+                    _unityTimeEstimator.AddSample(unityNow, r);
+                    OmegaUnityTime = _unityTimeEstimator.Omega;
+                    _lastUnitySampleTime = unityNow;
                 }
 
                 // ---- ④ 傾き s を決める ----

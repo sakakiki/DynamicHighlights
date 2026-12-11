@@ -59,6 +59,17 @@ namespace DynamicHighlights
             return null;
         }
 
+        /// <summary>
+        /// 画面の更新の速さ [Hz] だけを読みます（GazeDirectionController が毎フレーム表示時刻を組み立てるのに使う）。
+        /// ふだんは 72 など。描画が間に合わず更新を3回分待つフレームでは 24（= 72 ÷ 3）のように報告されます。
+        /// </summary>
+        public static bool TryGetRefreshRate(out float refreshRate)
+        {
+            refreshRate = 0f;
+            XRDisplaySubsystem display = RunningDisplay();
+            return display != null && display.TryGetDisplayRefreshRate(out refreshRate);
+        }
+
         /// <summary>いまのフレームの統計を読みます。HMD が無いときは、全部 null の値を返します。</summary>
         public static XRFrameSample Read()
         {

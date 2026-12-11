@@ -33,6 +33,10 @@
 //       realtime_s（現実の時刻）, delta_time_s（Unity のフレーム時間）, hmd_update_time_s（HMD の値が更新された時刻）,
 //       refresh_hz, dropped_frames, present_count, app_gpu_time, compositor_gpu_time, motion_to_photon
 //       （HMD のプラグインが対応していない値は空欄）
+//       ω の時刻の修正（2026-12-11）を確かめるための列：
+//       time_base（ω の時刻：display = 表示時刻、unity = Unity の時刻）, omega_time_s（ω を求めた時刻）,
+//       omega_unity_time_deg_per_s・alpha_unity_time_deg_per_s2（修正前と同じ Unity の時刻で求めた ω と α。制御には使わない）
+//       メニュー「DynamicHighlights → 頭の動きの計測ログを確認」で、修正が正しく効いているかを確かめられます。
 //   メニュー「反転の機械的サンプリング」は、このフォルダの全ファイルの「制御が受ける α」のピークの
 //   最小・中央値・最大を α に使います。
 //
@@ -91,6 +95,7 @@ namespace DynamicHighlights
         private readonly AlphaPeaks _smoothPeaks = new AlphaPeaks(); // なめらかにした α のピーク
         private AngularAccelerationEstimator _alpha;       // 制御が受ける α（ω̄ の1フレームごとの差）
         private AngularAccelerationEstimator _smoothAlpha; // なめらかにした α（N フレーム離れた ω̄ の差）
+        private AngularAccelerationEstimator _unityAlpha;  // 確認用：修正前と同じ Unity の時刻で求めた ω と時刻での α（制御が受ける α の修正前の値）
         private bool _measuring;
         private StreamWriter _writer;      // 計測中のフレームログ
         private int _frame;
@@ -122,6 +127,7 @@ namespace DynamicHighlights
             _smoothPeaks.Reset();
             _alpha = AngularAccelerationEstimator.Create(AlphaDefinition.PerFrame, FrameCount);
             _smoothAlpha = AngularAccelerationEstimator.Create(AlphaDefinition.Smoothed, FrameCount);
+            _unityAlpha = AngularAccelerationEstimator.Create(AlphaDefinition.PerFrame, FrameCount);
             flow.controller.Recenter();
         }
 
@@ -145,8 +151,11 @@ namespace DynamicHighlights
             float omega = flow.controller.Omega;
             _xr = XRFrameStats.Read(); // 飛びの原因を調べるための統計（計測していないときも、いまの値を出すために読む）
             // α は計測していないときも求め続ける（いまの値を出すため）
-            _alpha.AddSample(Time.timeAsDouble, omega);
-            _smoothAlpha.AddSample(Time.timeAsDouble, omega);
+            // α は ω と同じ時刻（HMD のときは表示時刻）で求める
+            double omegaTime = flow.controller.OmegaTime;
+            _alpha.AddSample(omegaTime, omega);
+            _smoothAlpha.AddSample(omegaTime, omega);
+            _unityAlpha.AddSample(Time.timeAsDouble, flow.controller.OmegaUnityTime); // 確認用（修正前の計算）
             bool held = flow.controllerInput.TriggerHeld;
 
             if (held && !_measuring) StartMeasurement(); // 引き始め：新しい計測を始める
@@ -188,7 +197,8 @@ namespace DynamicHighlights
             _writer.WriteLine("frame,trial_time_s,r_deg,omega_deg_per_s," +
                               HeadMotionMeasurement.PerFrameColumn + "," + HeadMotionMeasurement.SmoothedColumn +
                               ",realtime_s,delta_time_s,hmd_update_time_s,refresh_hz,dropped_frames,present_count," +
-                              "app_gpu_time,compositor_gpu_time,motion_to_photon");
+                              "app_gpu_time,compositor_gpu_time,motion_to_photon," +
+                              "time_base,omega_time_s,omega_unity_time_deg_per_s,alpha_unity_time_deg_per_s2");
         }
 
         private void FinishMeasurement()
@@ -217,11 +227,13 @@ namespace DynamicHighlights
             if (_writer == null) return;
             string alpha = _alpha.HasValue ? _alpha.Alpha.ToString("F1", Invariant) : "";
             string smooth = _smoothAlpha.HasValue ? _smoothAlpha.Alpha.ToString("F1", Invariant) : "";
-            _writer.WriteLine(string.Format(Invariant, "{0},{1:F4},{2:F3},{3:F3},{4},{5},{6:F5},{7:F5},{8},{9},{10},{11},{12},{13},{14}",
+            _writer.WriteLine(string.Format(Invariant, "{0},{1:F4},{2:F3},{3:F3},{4},{5},{6:F5},{7:F5},{8},{9},{10},{11},{12},{13},{14},{15},{16:F5},{17:F3},{18}",
                 _frame, _current.Duration, flow.controller.RealYaw, omega, alpha, smooth,
                 Time.realtimeSinceStartupAsDouble, Time.unscaledDeltaTime, Cell(flow.controller.headPose != null ? flow.controller.headPose.HmdLastUpdateTime : null, "F5"),
                 Cell(_xr.RefreshRate, "F1"), Cell(_xr.DroppedFrames), Cell(_xr.FramePresentCount),
-                Cell(_xr.AppGpuTime, "G5"), Cell(_xr.CompositorGpuTime, "G5"), Cell(_xr.MotionToPhoton, "G5")));
+                Cell(_xr.AppGpuTime, "G5"), Cell(_xr.CompositorGpuTime, "G5"), Cell(_xr.MotionToPhoton, "G5"),
+                flow.controller.UsesDisplayTime ? "display" : "unity", flow.controller.OmegaTime, flow.controller.OmegaUnityTime,
+                _unityAlpha.HasValue ? _unityAlpha.Alpha.ToString("F1", Invariant) : ""));
             _frame++;
         }
 

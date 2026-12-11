@@ -29,6 +29,10 @@
 //   列：frame, trial_time_s, r_deg, omega_deg_per_s,
 //       alpha_deg_per_s2（制御が受ける α）, alpha_smooth_deg_per_s2（なめらかにした α）
 //       （α がまだ求まらないときは空欄）
+//       ほかに、r の「飛び」の原因を調べるための列（Util/XRFrameStats.cs の説明を参照）：
+//       realtime_s（現実の時刻）, delta_time_s（Unity のフレーム時間）, hmd_update_time_s（HMD の値が更新された時刻）,
+//       refresh_hz, dropped_frames, present_count, app_gpu_time, compositor_gpu_time, motion_to_photon
+//       （HMD のプラグインが対応していない値は空欄）
 //   メニュー「反転の機械的サンプリング」は、このフォルダの全ファイルの「制御が受ける α」のピークの
 //   最小・中央値・最大を α に使います。
 //
@@ -64,6 +68,8 @@ namespace DynamicHighlights
             public float Deceleration; // 減速のピーク（制御が受ける α）[度/秒²]（無ければ 0）
             public float SmoothAcceleration; // 加速のピーク（なめらかにした α）[度/秒²]
             public float SmoothDeceleration; // 減速のピーク（なめらかにした α）[度/秒²]
+            public int LateFrames;           // 遅れたフレーム（画面の更新 1.5 回分より長くかかった）の数（更新の速さが分からなければ -1）
+            public int DroppedFrames;        // HMD が報告した、落ちたフレームの合計（報告が無ければ -1）
         }
 
         /// <summary>フレームログを置くフォルダの名前（ExperimentData の中）</summary>
@@ -91,6 +97,9 @@ namespace DynamicHighlights
         private MeasuredHeadMotion _folderSummary;       // 保存した記録すべての集計（制御が受ける α）
         private MeasuredHeadMotion _folderSmoothSummary; // 同じく、なめらかにした α
         private bool _summaryRequested;                  // 集計のボタンを押したか
+        private int _lateFrames;          // この計測で遅れたフレームの数（-1 = 画面の更新の速さが分からない）
+        private int _droppedFrames;       // この計測で HMD が報告した落ちたフレームの合計（-1 = 報告が無い）
+        private XRFrameSample _xr;        // このフレームの XR の統計
 
         private int FrameCount => flow.config != null ? Mathf.Max(1, flow.config.velocityFrameCount) : 5;
 
@@ -134,6 +143,7 @@ namespace DynamicHighlights
             if (!IsActive) return;
 
             float omega = flow.controller.Omega;
+            _xr = XRFrameStats.Read(); // 飛びの原因を調べるための統計（計測していないときも、いまの値を出すために読む）
             // α は計測していないときも求め続ける（いまの値を出すため）
             _alpha.AddSample(Time.timeAsDouble, omega);
             _smoothAlpha.AddSample(Time.timeAsDouble, omega);
@@ -146,6 +156,7 @@ namespace DynamicHighlights
                 _current.Add(Mathf.Abs(omega), Time.deltaTime);
                 if (_alpha.HasValue) _peaks.Add(omega, _alpha.Alpha, HeadMotionMeasurement.DefaultMinOmega);
                 if (_smoothAlpha.HasValue) _smoothPeaks.Add(omega, _smoothAlpha.Alpha, HeadMotionMeasurement.DefaultMinOmega);
+                CountLateFrame();
                 WriteFrame(omega);
             }
             else if (_measuring)
@@ -167,13 +178,17 @@ namespace DynamicHighlights
             _peaks.Reset();
             _smoothPeaks.Reset();
             _frame = 0;
+            _lateFrames = 0;
+            _droppedFrames = 0;
 
             Directory.CreateDirectory(OutputFolder);
             string fileName = $"{flow.participantId}_HeadMotion_{DateTime.Now:yyyyMMdd_HHmmss}_frames.csv";
             // UTF-8（BOM付き）：Excel で開いても日本語が文字化けしない（ExperimentLogger と同じ）
             _writer = new StreamWriter(Path.Combine(OutputFolder, fileName), false, new UTF8Encoding(true));
             _writer.WriteLine("frame,trial_time_s,r_deg,omega_deg_per_s," +
-                              HeadMotionMeasurement.PerFrameColumn + "," + HeadMotionMeasurement.SmoothedColumn);
+                              HeadMotionMeasurement.PerFrameColumn + "," + HeadMotionMeasurement.SmoothedColumn +
+                              ",realtime_s,delta_time_s,hmd_update_time_s,refresh_hz,dropped_frames,present_count," +
+                              "app_gpu_time,compositor_gpu_time,motion_to_photon");
         }
 
         private void FinishMeasurement()
@@ -191,6 +206,8 @@ namespace DynamicHighlights
                     Deceleration = _peaks.Deceleration,
                     SmoothAcceleration = _smoothPeaks.Acceleration,
                     SmoothDeceleration = _smoothPeaks.Deceleration,
+                    LateFrames = _lateFrames,
+                    DroppedFrames = _droppedFrames,
                 });
             }
         }
@@ -200,10 +217,48 @@ namespace DynamicHighlights
             if (_writer == null) return;
             string alpha = _alpha.HasValue ? _alpha.Alpha.ToString("F1", Invariant) : "";
             string smooth = _smoothAlpha.HasValue ? _smoothAlpha.Alpha.ToString("F1", Invariant) : "";
-            _writer.WriteLine(string.Format(Invariant, "{0},{1:F4},{2:F3},{3:F3},{4},{5}",
-                _frame, _current.Duration, flow.controller.RealYaw, omega, alpha, smooth));
+            _writer.WriteLine(string.Format(Invariant, "{0},{1:F4},{2:F3},{3:F3},{4},{5},{6:F5},{7:F5},{8},{9},{10},{11},{12},{13},{14}",
+                _frame, _current.Duration, flow.controller.RealYaw, omega, alpha, smooth,
+                Time.realtimeSinceStartupAsDouble, Time.unscaledDeltaTime, Cell(flow.controller.headPose != null ? flow.controller.headPose.HmdLastUpdateTime : null, "F5"),
+                Cell(_xr.RefreshRate, "F1"), Cell(_xr.DroppedFrames), Cell(_xr.FramePresentCount),
+                Cell(_xr.AppGpuTime, "G5"), Cell(_xr.CompositorGpuTime, "G5"), Cell(_xr.MotionToPhoton, "G5")));
             _frame++;
         }
+
+        // 値が無い（null）なら空欄、あれば文字にする（CSV の1マス分）
+        private static string Cell(double? value, string format) => value.HasValue ? value.Value.ToString(format, Invariant) : "";
+        private static string Cell(float? value, string format) => value.HasValue ? value.Value.ToString(format, Invariant) : "";
+        private static string Cell(int? value) => value.HasValue ? value.Value.ToString(Invariant) : "";
+
+        /// <summary>
+        /// このフレームが「遅れたフレーム」なら数えます。
+        /// 遅れたフレーム：Unity のフレーム時間が、画面の更新 1.5 回分（72Hz なら約 21ms）より長いフレーム。
+        /// 描画が1回分間に合わなかったことを表します（r の飛びの直前によく起きていた）。
+        /// </summary>
+        private void CountLateFrame()
+        {
+            if (_xr.RefreshRate.HasValue && _xr.RefreshRate.Value > 0f)
+            {
+                if (_lateFrames >= 0 && Time.unscaledDeltaTime > 1.5f / _xr.RefreshRate.Value) _lateFrames++;
+            }
+            else
+            {
+                _lateFrames = -1; // 画面の更新の速さが分からない（HMD が無いなど）
+            }
+
+            if (_xr.DroppedFrames.HasValue)
+            {
+                if (_droppedFrames >= 0) _droppedFrames += _xr.DroppedFrames.Value;
+            }
+            else
+            {
+                _droppedFrames = -1; // HMD のプラグインが報告しない
+            }
+        }
+
+        /// <summary>遅れたフレーム・落ちたフレームの数を「遅れ 3・落ち 2」の形にします（分からない値は —）。</summary>
+        private static string FrameIssues(int late, int dropped) =>
+            $"遅れ {(late >= 0 ? late.ToString() : "—")}・落ち {(dropped >= 0 ? dropped.ToString() : "—")}";
 
         private void CloseLog()
         {
@@ -261,14 +316,19 @@ namespace DynamicHighlights
             float omega = flow.controller.Omega;
             GUILayout.Label("頭の動きの計測モード（標準角速度 ω_std と角加速度 α）");
             GUILayout.Label($"いまの |ω| = {Mathf.Abs(omega):F1} °/秒");
+            GUILayout.Label(_xr.RefreshRate.HasValue
+                ? $"HMD の画面の更新：{_xr.RefreshRate.Value:F0} Hz（1フレーム {1000f / _xr.RefreshRate.Value:F1} ms）"
+                : "HMD の画面の更新：—（HMD が無い、または報告が無い）", small);
             GUILayout.Label($"いまの α = {DescribeCurrentAlpha(_alpha, omega)}　なめらか {DescribeCurrentAlpha(_smoothAlpha, omega)}", small);
             if (_measuring)
             {
                 GUILayout.Label($"計測中 {_current.Duration:F1} 秒　平均 |ω| {_current.Average:F1}　ピーク " +
-                                Peaks(_peaks.Acceleration, _peaks.Deceleration, _smoothPeaks.Acceleration, _smoothPeaks.Deceleration), small);
+                                Peaks(_peaks.Acceleration, _peaks.Deceleration, _smoothPeaks.Acceleration, _smoothPeaks.Deceleration) +
+                                "　" + FrameIssues(_lateFrames, _droppedFrames), small);
             }
             GUILayout.Label("トリガー（キーボードは T）を引いている間を1回の計測として、|ω| の平均と、加速・減速のピークを測ります。" +
-                            "α は制御が受ける値（ω̄ の1フレームごとの差）、「なめらか」は比べるための値（5フレーム離れた差）です。", small);
+                            "α は制御が受ける値（ω̄ の1フレームごとの差）、「なめらか」は比べるための値（5フレーム離れた差）です。" +
+                            "「遅れ」は画面の更新 1.5 回分より長くかかったフレーム、「落ち」は HMD が報告した落ちたフレームの数です（r の飛びの原因を調べる用）。", small);
 
             if (_results.Count == 0)
             {
@@ -281,7 +341,8 @@ namespace DynamicHighlights
                 {
                     Result r = _results[i];
                     GUILayout.Label($"　{i + 1}回目（{r.Duration:F1} 秒）：平均 |ω| {r.Average:F1} °/秒　" +
-                                    Peaks(r.Acceleration, r.Deceleration, r.SmoothAcceleration, r.SmoothDeceleration), small);
+                                    Peaks(r.Acceleration, r.Deceleration, r.SmoothAcceleration, r.SmoothDeceleration) +
+                                    "　" + FrameIssues(r.LateFrames, r.DroppedFrames), small);
                 }
                 GUILayout.Label($"全 {_results.Count} 回の平均 |ω| の平均：{_results.Average(r => r.Average):F1} °/秒" +
                                 $"（設定の標準角速度 {flow.config.OmegaStd:F1}）", small);

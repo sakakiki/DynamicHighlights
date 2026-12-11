@@ -69,6 +69,19 @@ namespace DynamicHighlights
         public bool IsSimulating => !IsHmdActive && useSimulatorWhenNoHmd;
 
         /// <summary>
+        /// HMD の値が最後に更新された時刻 [秒]（Input System の時計。Time.realtimeSinceStartupAsDouble と同じ基準）。
+        /// HMD が無いときは null。頭の動きの計測モードが、r の「飛び」を調べるためにログに書きます。
+        /// </summary>
+        public double? HmdLastUpdateTime
+        {
+            get
+            {
+                XRHMD hmd = InputSystem.GetDevice<XRHMD>();
+                return hmd != null && hmd.added && hmd.enabled ? hmd.lastUpdateTime : (double?)null;
+            }
+        }
+
+        /// <summary>
         /// 頭の回転を取得します。
         /// </summary>
         /// <param name="rotation">取得した回転（取得できなかったときは Quaternion.identity）</param>

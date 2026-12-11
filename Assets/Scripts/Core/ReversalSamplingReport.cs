@@ -59,7 +59,7 @@ namespace DynamicHighlights.Core
             {
                 foreach (TurnDirection direction in new[] { TurnDirection.Right, TurnDirection.Left })
                 {
-                    List<SamplingMotion> motions = ReversalSampling.DefaultMotions(regions[g], direction);
+                    List<SamplingMotion> motions = ReversalSampling.DefaultMotions(regions[g], direction, settings);
                     for (int m = 0; m < motions.Count; m++)
                     {
                         for (int c = 0; c < conditions.Count; c++)
@@ -175,7 +175,7 @@ namespace DynamicHighlights.Core
         public static string BuildFramesCsv(List<SamplingRun> runs, SamplingSettings settings)
         {
             var b = new StringBuilder();
-            b.AppendLine("condition,width_reference,influence_k,region,direction,motion,speed_deg_per_s,frame,t_s,r_deg,omega_deg_per_s,s,v_deg,dr_deg,dv_deg,dr_dv,evaluated,reversed");
+            b.AppendLine("condition,width_reference,influence_k,region,direction,motion,speed_deg_per_s,frame,t_s,r_deg,omega_deg_per_s,s,v_deg,dr_deg,dv_deg,dr_dv,omega_r_deg_per_s,omega_v_deg_per_s,evaluated,reversed");
             foreach (SamplingRun run in runs)
             {
                 SamplingMotion m = run.Motion;
@@ -195,6 +195,8 @@ namespace DynamicHighlights.Core
                      .Append(f.DeltaR.ToString("G7", Inv)).Append(',')
                      .Append(f.DeltaV.ToString("G7", Inv)).Append(',')
                      .Append(f.Product.ToString("G7", Inv)).Append(',')
+                     .Append((f.DeltaR / settings.TimeStep).ToString("G7", Inv)).Append(',')
+                     .Append((f.DeltaV / settings.TimeStep).ToString("G7", Inv)).Append(',')
                      .Append(f.Evaluated ? 1 : 0).Append(',')
                      .Append(reversed ? 1 : 0).AppendLine();
                 }
@@ -219,15 +221,37 @@ namespace DynamicHighlights.Core
             b.Append(']');
         }
 
+        /// <summary>α の実測の結果を JSON にします（実測していなければ null）。</summary>
+        private static void AppendMeasurement(StringBuilder b, MeasuredHeadMotion m)
+        {
+            if (m == null) { b.Append("null"); return; }
+            void Floats(string name, float[] values)
+            {
+                b.Append(',').Append(name).Append(":[");
+                for (int i = 0; i < values.Length; i++) { if (i > 0) b.Append(','); b.Append(F(values[i], "0.#")); }
+                b.Append(']');
+            }
+            b.Append("{files:").Append(m.Files)
+             .Append(",minOmega:").Append(F(m.MinOmega, "0.##"))
+             .Append(",accN:").Append(m.AccelerationFrames)
+             .Append(",decN:").Append(m.DecelerationFrames)
+             .Append(",accMax:").Append(F(m.AccelerationMax, "0.#"))
+             .Append(",decMax:").Append(F(m.DecelerationMax, "0.#"));
+            Floats("pct", m.Percentiles);
+            Floats("acc", m.AccelerationAlphas);
+            Floats("dec", m.DecelerationAlphas);
+            b.Append('}');
+        }
+
         /// <summary>report.html の中身を作ります。</summary>
         public static string BuildHtml(List<SamplingRun> runs, SamplingSettings settings, IList<float> influences)
         {
             List<SamplingCondition> conditions = ReversalSampling.DefaultConditions(influences);
             SamplingRegion[] regions = ReversalSampling.DefaultRegions(settings.Phi);
-            // 動きの種類と速さは、どの領域でも同じ並び順です。
-            // ただし角加速度 α = ω_max²/(2D) は領域の長さ D で変わる（見どころだけ 16°）ので、領域ごとに作っておきます。
+            // 動きの種類と α は、どの領域でも同じ並び順・同じ値です。
+            // ただし加速・減速のいちばん速いときの速さ ω_max = √(2αD) は領域の長さ D で変わる（見どころだけ 16°）ので、領域ごとに作っておきます。
             var motionsByRegion = new List<SamplingMotion>[regions.Length];
-            for (int g = 0; g < regions.Length; g++) motionsByRegion[g] = ReversalSampling.DefaultMotions(regions[g], TurnDirection.Right);
+            for (int g = 0; g < regions.Length; g++) motionsByRegion[g] = ReversalSampling.DefaultMotions(regions[g], TurnDirection.Right, settings);
             List<SamplingMotion> motions = motionsByRegion[0];
 
             var b = new StringBuilder();
@@ -241,7 +265,10 @@ namespace DynamicHighlights.Core
              .Append(",dt:").Append(F(settings.TimeStep, "0.##########"))
              .Append(",leadIn:").Append(F(settings.LeadIn, "0.##########"))
              .Append(",leadInFrames:").Append(settings.LeadInFrames)
-             .Append("},conditions:[");
+             .Append(",alphaSource:").Append(Js(settings.AlphaSource))
+             .Append(",measured:");
+            AppendMeasurement(b, settings.Measurement);
+            b.Append("},conditions:[");
             for (int c = 0; c < conditions.Count; c++)
             {
                 SamplingCondition cond = conditions[c];
@@ -266,12 +293,12 @@ namespace DynamicHighlights.Core
             {
                 if (m > 0) b.Append(',');
                 b.Append("{kind:").Append(Js(KindName(motions[m].Kind)))
-                 .Append(",speed:").Append(F(motions[m].Speed, "0.###"))
-                 .Append(",alpha:[");   // alpha[g]：領域 g での角加速度（領域の順は regions と同じ）
+                 .Append(",alpha:").Append(F(motions[m].Alpha, "0.##"))
+                 .Append(",speed:[");   // speed[g]：領域 g での速さ（定速は ω、加速・減速は ω_max。領域の順は regions と同じ）
                 for (int g = 0; g < regions.Length; g++)
                 {
                     if (g > 0) b.Append(',');
-                    b.Append(F(motionsByRegion[g][m].Alpha, "0.##"));
+                    b.Append(F(motionsByRegion[g][m].Speed, "0.#"));
                 }
                 b.Append("]}");
             }
@@ -319,7 +346,7 @@ namespace DynamicHighlights.Core
   color-scheme: light;
   --page: #f9f9f9; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666;
   --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
-  --series-1: #257de0; --series-2: #f47230; --neutral: #a6a6a6; --critical: #dc3c3d;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --neutral: #a6a6a6; --critical: #dc3c3d;
   --lead: rgba(11,11,11,0.05); --heat: 220,60,61;
 }
 @media (prefers-color-scheme: dark) {
@@ -327,7 +354,7 @@ namespace DynamicHighlights.Core
     color-scheme: dark;
     --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
     --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
-    --series-1: #338ced; --series-2: #e76624; --neutral: #6b6b6b; --critical: #dc3c3d;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --neutral: #6b6b6b; --critical: #dc3c3d;
     --lead: rgba(255,255,255,0.06);
   }
 }
@@ -368,7 +395,11 @@ svg .axis { stroke: var(--axis); stroke-width: 1; }
 svg .zero { stroke: var(--text-secondary); stroke-width: 1; }
 svg .lead { fill: var(--lead); }
 svg .ln { fill: none; stroke-width: 2; stroke-linejoin: round; }
-svg .ln.s1 { stroke: var(--series-1); } svg .ln.s2 { stroke: var(--series-2); }
+svg .ln.s1 { stroke: var(--series-1); } svg .ln.s2 { stroke: var(--series-2); } svg .ln.n { stroke: var(--neutral); }
+svg .revzone { fill: rgba(220,60,61,0.08); }
+svg .trail { fill: none; stroke: var(--text-secondary); stroke-width: 1; opacity: 0.4; }
+svg .mk { stroke: var(--surface-1); stroke-width: 1.5; }
+.legend svg { vertical-align: middle; margin-right: 6px; }
 svg .ref { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 4 3; }
 svg .border { stroke: var(--text-secondary); stroke-width: 1; }
 svg .rev { fill: var(--critical); stroke: var(--surface-1); stroke-width: 2; }
@@ -402,7 +433,8 @@ svg .rg0 { fill: var(--rg0); } svg .rg1 { fill: var(--rg1); } svg .rg2 { fill: v
 <ul>
 <li>仮想の時刻 t = 0, Δt, 2Δt, … で仮想の頭の向き r を作り、本番と同じ計算（5フレーム平均の ω → 傾き s → 幅 → ベジェ込みの写像 v）に通しました。実機は使っていません。</li>
 <li>各フレームで Δr = rₙ − rₙ₋₁、Δv = vₙ − vₙ₋₁ を求め、<b>Δr·Δv &lt; 0</b>（頭と視界が逆向きに動いた）のフレームを数えました。頭が止まっているフレーム（Δr = 0）は数えません。</li>
-<li>動きはどれも、その領域の端から端まで動きます。定速は同じ速さのまま、加速は止まった状態から ω_max まで、減速は ω_max から止まるまで、一定の角加速度 α で動きます。</li>
+<li>動きはどれも、その領域の端から端まで動きます。定速は同じ速さのまま動きます。加速は止まった状態から一定の角加速度 α で速くなり、減速は α で遅くなって反対の端でちょうど止まります（いちばん速いときの速さは ω_max = √(2αD)、D は領域の長さ）。</li>
+<li><b>角加速度 α の決め方</b>：<span id='alphaSource'></span></li>
 <li>ω は直近5フレームの速さの平均なので、計算の最初のフレームは過去のデータが無く ω = 0 になります。そこで、領域に入る前から同じ動きを <span id='leadin'></span> 計算し、領域に入る時点で平均がそろうようにしています（助走。グラフの灰色の部分で、数えません）。グラフでは、ω がまだ計算できない最初の1フレームを省いています。</li>
 <li><b>理論での予想</b>：s の変化による項は k·α に比例するので、定速（α = 0）では反転しません。
 右向きでは、手前で減速、奥で加速、見どころの奥側で加速・手前側で減速のときに反転が起こりえます。左向きでは加速と減速が入れ替わります。
@@ -415,7 +447,14 @@ svg .rg0 { fill: var(--rg0); } svg .rg1 { fill: var(--rg1); } svg .rg2 { fill: v
 <div class='controls'><label>色の濃さの基準</label><span class='seg' id='segH'></span></div>
 <div class='card'><div id='heat'></div></div>
 
-<h2>3. 1回の計算のグラフ</h2>
+<h2>3. 反転したフレームの (Δr, Δv)（全部の計算）</h2>
+<p class='note'>反転したフレームを、全部の計算から集めて1つの点にしました。横は頭が動いた角度 |Δr|、縦は視界が動いた角度 Δv（頭が回る向きを正）で、<b>下にあるほど視界が大きく逆に動き、右にあるほど頭が大きく動いています</b>。
+たとえば (Δr, Δv) = (10, −1) と (1, −10) は、Δr·Δv ではどちらも −10 で区別できませんが、この図では右下の浅い所と左下の深い所に分かれます。
+縦と横は目盛りの大きさが違うので、目盛りの数字で読んでください。色と形は影響度 k です。点を押すと、その計算のグラフ（下の4.）を表示します。</p>
+<div class='controls'><label>幅の固定</label><span class='seg' id='segAllW'></span></div>
+<div class='card'><div id='chartAll'></div><div class='legend' id='legendAll'></div></div>
+
+<h2>4. 1回の計算のグラフ</h2>
 <div class='controls'>
   <label>条件 <select id='selC'></select></label>
   <span class='seg' id='segG'></span>
@@ -429,19 +468,26 @@ svg .rg0 { fill: var(--rg0); } svg .rg1 { fill: var(--rg1); } svg .rg2 { fill: v
   <h3>頭の向き r と視界の向き v</h3>
   <div id='chartRV'></div>
   <div class='legend'><span style='--c: var(--series-1)'>r（頭の向き）</span><span style='--c: var(--series-2)'>v（視界の向き）</span><span class='dot' style='--c: var(--critical)'>反転したフレーム</span><span class='box' style='--c: var(--lead)'>助走（数えない）</span></div>
-  <h3>Δr·Δv（フレームごと）</h3>
-  <div id='chartP'></div>
-  <div class='legend'><span class='box' style='--c: var(--neutral)'>Δr·Δv ≥ 0（同じ向き）</span><span class='box' style='--c: var(--critical)'>Δr·Δv &lt; 0（逆向き。値が小さくても下端の印で示す）</span></div>
+  <p class='note'>次の3つは、1フレームごとの角速度 ω_r = Δr/Δt（頭）と ω_v = Δv/Δt（視界）です。ω_r と ω_v は、比べやすいように縦軸の範囲をそろえています。</p>
+  <h3>頭の角速度 ω_r</h3>
+  <div id='chartWR'></div>
+  <div class='legend'><span style='--c: var(--series-1)'>ω_r（頭）</span></div>
+  <h3>視界の角速度 ω_v</h3>
+  <div id='chartWV'></div>
+  <div class='legend'><span style='--c: var(--series-2)'>ω_v（視界）</span><span class='dot' style='--c: var(--critical)'>反転したフレーム</span></div>
+  <h3>ω_r·ω_v（負なら、頭と視界が逆向きに動いている）</h3>
+  <div id='chartWP'></div>
+  <div class='legend'><span style='--c: var(--neutral)'>ω_r·ω_v</span><span class='dot' style='--c: var(--critical)'>反転したフレーム（ω_r·ω_v &lt; 0）</span></div>
   <div class='two'>
-    <div><h3>角速度の大きさ |ω|（5フレーム平均）</h3><div id='chartW'></div>
-      <div class='legend'><span style='--c: var(--series-1)'>|ω|</span><span class='dash' style='--c: var(--text-secondary)'>s が変わる範囲の両端</span></div></div>
+    <div><h3>s の計算に使う角速度 |ω̄_r|（5フレーム平均）</h3><div id='chartW'></div>
+      <div class='legend'><span style='--c: var(--series-1)'>|ω̄_r|</span><span class='dash' style='--c: var(--text-secondary)'>s が変わる範囲の両端</span></div></div>
     <div><h3>傾き s</h3><div id='chartS'></div>
       <div class='legend'><span style='--c: var(--series-1)'>s</span></div></div>
   </div>
-  <h3>フレームごとの見かけの傾き Δv/Δr と頭の向き r</h3>
-  <p class='note'>負の点（赤）が、頭と逆向きに視界が動いたフレームです。実線は領域の端、破線は見どころの方向 φ と、見どころの区間の境目（この計算の中の s の最小・最大のとき）です。</p>
-  <div id='chartR'></div>
-  <div class='legend'><span class='dot' style='--c: var(--series-1)'>Δv/Δr ≥ 0</span><span class='dot' style='--c: var(--critical)'>Δv/Δr &lt; 0（反転）</span><span>▲▼ 縦軸の範囲（±3）の外の値（カーソルを当てると実際の値）</span></div>
+  <h3>フレームごとの (Δr, Δv)</h3>
+  <p class='note'>1つの点が1フレームです。横は頭が動いた角度、縦は視界が動いた角度で、どちらも頭が回る向きを正にしています（左向きでも右向きと同じ見方になります）。横軸の下（赤い背景）に入った点が反転したフレームで、下にあるほど視界が大きく逆に動いています。縦と横は目盛りの大きさが違うので、目盛りの数字で読んでください。細い線は、フレームの順につないだものです。</p>
+  <div id='chartDR'></div>
+  <div class='legend'><span class='dot' style='--c: var(--series-1)'>反転していないフレーム</span><span class='dot' style='--c: var(--critical)'>反転したフレーム</span><span class='dash' style='--c: var(--text-secondary)'>Δv = Δr（視界が頭と同じだけ動く）</span></div>
 </div>
 </main>
 <div id='tip' class='tip' hidden></div>
@@ -491,12 +537,12 @@ const DATA = /*DATA*/;
     return [lo - p, hi + p];
   }
   function condLabel(c) { return DATA.conditions[c].name; }
-  // α は領域の長さで変わるので、領域 g を受け取って、その領域での値を表示する
+  // 加速・減速のいちばん速いときの速さ ω_max = √(2αD) は領域の長さ D で変わるので、領域 g を受け取って、その領域での値を表示する
   function motionLabel(mi, g) {
-    const m = DATA.motions[mi], a = m.alpha[g];
-    if (m.kind === '定速') return '定速 ' + m.speed + '°/秒';
-    if (m.kind === '加速') return '加速 0→' + m.speed + '°/秒（α ' + a + '°/秒²）';
-    return '減速 ' + m.speed + '→0°/秒（α ' + a + '°/秒²）';
+    const m = DATA.motions[mi], sp = m.speed[g];
+    if (m.kind === '定速') return '定速 ' + sp + '°/秒';
+    if (m.kind === '加速') return '加速 α ' + m.alpha + '°/秒²（0→' + sp + '°/秒）';
+    return '減速 α ' + m.alpha + '°/秒²（' + sp + '→0°/秒）';
   }
 
   // ---------- ツールチップ ----------
@@ -520,6 +566,19 @@ const DATA = /*DATA*/;
     ' フレーム、Δt = 1/' + Math.round(1 / S.dt) + ' 秒（' + (S.dt * 1000).toFixed(1) + ' ms）。条件 ' + DATA.conditions.length +
     ' × 領域 ' + DATA.regions.length + ' × 向き 2 × 動き ' + DATA.motions.length + ' = ' + DATA.runs.length + ' 回の計算。';
   document.getElementById('leadin').textContent = S.leadInFrames + ' フレーム（約 ' + S.leadIn.toFixed(3) + ' 秒）';
+  (function () {
+    const box = document.getElementById('alphaSource');
+    const acc = DATA.motions.filter(m => m.kind === '加速').map(m => m.alpha), dec = DATA.motions.filter(m => m.kind === '減速').map(m => m.alpha);
+    const M = S.measured;
+    if (!M) {
+      html('strong', null, '仮の値です（まだ実測していません）。', box);
+      html('span', null, '加速・減速とも α = ' + acc.join('・') + '°/秒²。HMD のフレームログ（ExperimentData/*_frames.csv）が集まったら、メニューを実行し直すと、実測した |α| の百分位に置き換わります。この版の結果は、結論には使わないでください。', box);
+      return;
+    }
+    html('span', null, S.alphaSource + '。頭の向き r の5フレーム平均の角速度 ω̄ から、5フレーム離れた差で α を求め、|ω̄| < ' + M.minOmega +
+      '°/秒（ほぼ止まっている）のフレームを除いて、速さが増えている「加速」（' + M.accN + ' フレーム）と減っている「減速」（' + M.decN + ' フレーム）に分けました。' +
+      'それぞれの ' + M.pct.join('・') + ' パーセントの値を使います：加速 ' + acc.join('・') + '°/秒²、減速 ' + dec.join('・') + '°/秒²（最大は加速 ' + M.accMax + '、減速 ' + M.decMax + '°/秒²）。', box);
+  })();
 
   // ---------- 一覧（ヒートマップの表） ----------
   function buildHeat() {
@@ -600,7 +659,7 @@ const DATA = /*DATA*/;
   }
   function syncControls() {
     document.getElementById('selC').value = state.c;
-    // 動きの選択肢の α を、いま選んでいる領域の値に書き換える
+    // 動きの選択肢の速さを、いま選んでいる領域の値に書き換える
     document.querySelectorAll('#selM option').forEach((o, i) => { o.textContent = motionLabel(i, state.g); });
     document.getElementById('selM').value = state.m;
     document.querySelectorAll('#segG button').forEach((b, i) => b.classList.toggle('on', i === state.g));
@@ -632,6 +691,78 @@ const DATA = /*DATA*/;
     let d = '';
     for (let i = from; i < xs.length; i++) d += (d ? 'L' : 'M') + f.x(xs[i]).toFixed(1) + ' ' + f.y(ys[i]).toFixed(1);
     return el('path', { d: d, class: cls }, f.plot);
+  }
+  // 0 の横線
+  function zero(f) { el('line', { x1: f.m.l, x2: f.W - f.m.r, y1: f.y(0), y2: f.y(0), class: 'zero' }, f.plot); }
+  // 縦軸の負の側（反転の範囲）を薄い赤で塗る
+  function revZone(f) {
+    if (f.yr[0] < 0) el('rect', { x: f.m.l, y: f.y(Math.min(0, f.yr[1])), width: f.W - f.m.l - f.m.r, height: f.y(f.yr[0]) - f.y(Math.min(0, f.yr[1])), class: 'revzone' }, f.plot);
+  }
+  // カーソルにいちばん近い点（12px より遠ければ null）
+  function nearest(f, ev, pts) {
+    const rect = f.svg.getBoundingClientRect(), px = ev.clientX - rect.left, py = ev.clientY - rect.top;
+    let best = null, bd = 144;
+    pts.forEach(p => { const dx = f.x(p.x) - px, dy = f.y(p.y) - py, dd = dx * dx + dy * dy; if (dd < bd) { bd = dd; best = p; } });
+    return best;
+  }
+
+  // ---------- 反転したフレームの (Δr, Δv)（全部の計算）----------
+  // 色と形は影響度 k（小さい順に 青●・橙■・緑▲）。色だけに頼らないように形も変える。
+  const kList = [...new Set(DATA.conditions.filter(c => c.dynamic).map(c => c.k))].sort((a, b) => a - b);
+  const kColor = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)'];
+  function marker(shape, cx, cy, color, parent) {
+    if (shape === 0) return el('circle', { cx: cx, cy: cy, r: 4.5, fill: color, class: 'mk' }, parent);
+    if (shape === 1) return el('rect', { x: cx - 4, y: cy - 4, width: 8, height: 8, rx: 1, fill: color, class: 'mk' }, parent);
+    return el('path', { d: 'M' + cx + ' ' + (cy - 5.5) + 'L' + (cx + 5) + ' ' + (cy + 4) + 'L' + (cx - 5) + ' ' + (cy + 4) + 'Z', fill: color, class: 'mk' }, parent);
+  }
+  let allW = 'v'; // どちらの幅の固定を表示するか
+  function buildAllToggle() {
+    const seg = document.getElementById('segAllW');
+    [['v', 'v で固定'], ['r', 'r で固定']].forEach(([w, label]) => {
+      const bt = html('button', w === allW ? 'on' : null, label, seg);
+      bt.addEventListener('click', () => { allW = w; seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === bt)); buildAll(); });
+    });
+    const legend = document.getElementById('legendAll');
+    kList.forEach((k, ki) => {
+      const item = html('span', null, null, legend);
+      const g = el('svg', { width: 12, height: 12 }, item);
+      marker(ki % 3, 6, 6.5, kColor[ki % 3], g);
+      item.appendChild(document.createTextNode('k = ' + k));
+    });
+  }
+  function buildAll() {
+    const pts = [];
+    DATA.runs.forEach(run => {
+      const c = DATA.conditions[run.c];
+      if (!c.dynamic || c.width !== allW || run.rev === 0) return;
+      const sg = run.d === 0 ? 1 : -1, ki = kList.indexOf(c.k);
+      for (let i = Math.max(1, run.e); i < run.dr.length; i++) {
+        if (run.dr[i] !== 0 && run.dr[i] * run.dv[i] < 0) pts.push({ run: run, i: i, ki: ki, x: sg * run.dr[i], y: sg * run.dv[i] });
+      }
+    });
+    const box = document.getElementById('chartAll');
+    if (!pts.length) { box.textContent = '反転したフレームはありません。'; return; }
+    const f = frame('chartAll', 340, [0, extent([[0], pts.map(p => p.x)], 0.08)[1]], extent([[0], pts.map(p => p.y)], 0.06),
+      '|Δr|：頭が動いた角度 [度/フレーム]', 'Δv：視界が動いた角度 [度/フレーム]');
+    revZone(f); zero(f);
+    pts.forEach(p => marker(p.ki % 3, f.x(p.x), f.y(p.y), kColor[p.ki % 3], f.plot));
+    f.svg.addEventListener('pointermove', ev => {
+      const p = nearest(f, ev, pts);
+      if (!p) { hideTip(); f.svg.style.cursor = ''; return; }
+      f.svg.style.cursor = 'pointer';
+      const run = p.run, rg = DATA.regions[run.g];
+      showTip(ev, condLabel(run.c), [
+        ['領域・向き', rg.name + '・' + DATA.directions[run.d]], ['動き', motionLabel(run.m, run.g)], ['フレーム', String(p.i)],
+        ['|Δr|（頭）', sig(p.x) + '°'], ['Δv（視界）', sig(p.y) + '°'], ['r', fmt(run.r[p.i], 3) + '°']]);
+    });
+    f.svg.addEventListener('pointerleave', hideTip);
+    f.svg.addEventListener('click', ev => {
+      const p = nearest(f, ev, pts);
+      if (!p) return;
+      Object.assign(state, { c: p.run.c, g: p.run.g, m: p.run.m, d: p.run.d });
+      syncControls(); render();
+      document.getElementById('runinfo').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   }
 
   // ---------- 1回の計算を描く ----------
@@ -683,6 +814,8 @@ const DATA = /*DATA*/;
       bands(f, 1, timeSpan);
       el('rect', { x: f.x(t[1]), y: f.m.t, width: Math.max(0, f.x(S.leadIn) - f.x(t[1])), height: f.H - f.m.t - f.m.b, class: 'lead' }, f.plot);
     }
+    // 反転したフレームに赤い点を打つ
+    function revDots(f, ys) { ys.forEach((y, i) => { if (rev[i]) el('circle', { cx: f.x(t[i]), cy: f.y(y), r: 4, class: 'rev' }, f.plot); }); }
 
     // r と v
     const f1 = frame('chartRV', 240, xr, extent([run.r.slice(1), run.v.slice(1)], 0.06), '時刻 t [秒]', '角度 [度]');
@@ -692,25 +825,24 @@ const DATA = /*DATA*/;
     run.v.forEach((v, i) => { if (rev[i]) el('circle', { cx: f1.x(t[i]), cy: f1.y(v), r: 4, class: 'rev' }, f1.plot); });
     timeCharts.push(f1);
 
-    // Δr·Δv
-    const prod = run.dr.map((d, i) => d * run.dv[i]);
-    const f2 = frame('chartP', 170, xr, extent([prod], 0.08, true), '時刻 t [秒]', 'Δr·Δv [度²]');
-    lead(f2);
-    const bw = Math.max(1, (f2.x(S.dt) - f2.x(0)) * 0.7);
-    prod.forEach((p, i) => {
-      if (i === 0) return;
-      const y0 = f2.y(0), y1 = f2.y(p);
-      const r = el('rect', { x: f2.x(t[i]) - bw / 2, y: Math.min(y0, y1), width: bw, height: Math.max(0.5, Math.abs(y1 - y0)), class: p < 0 ? 'bar-neg' : 'bar-pos' }, f2.plot);
-      if (i < run.e) r.classList.add('faded');
-    });
-    el('line', { x1: f2.m.l, x2: f2.W - f2.m.r, y1: f2.y(0), y2: f2.y(0), class: 'zero' }, f2.plot);
-    rev.forEach((on, i) => { if (on) el('rect', { x: f2.x(t[i]) - 2, y: f2.H - f2.m.b - 6, width: 4, height: 6, rx: 1, class: 'bar-neg' }, f2.plot); });
-    timeCharts.push(f2);
+    // ω_r・ω_v・ω_r·ω_v（1フレームごとの角速度。Δr と Δv を Δt で割ったもの）
+    const wR = run.dr.map(d => d / S.dt), wV = run.dv.map(d => d / S.dt);
+    const wP = wR.map((a, i) => a * wV[i]);
+    const wRange = extent([wR.slice(1), wV.slice(1)], 0.06, true); // ω_r と ω_v は同じ範囲にして比べやすくする
+    const fR = frame('chartWR', 170, xr, wRange, '時刻 t [秒]', 'ω_r [度/秒]');
+    lead(fR); zero(fR); path(fR, t, wR, 1, 'ln s1');
+    timeCharts.push(fR);
+    const fV = frame('chartWV', 170, xr, wRange, '時刻 t [秒]', 'ω_v [度/秒]');
+    lead(fV); zero(fV); path(fV, t, wV, 1, 'ln s2'); revDots(fV, wV);
+    timeCharts.push(fV);
+    const fP = frame('chartWP', 170, xr, extent([wP.slice(1)], 0.08, true), '時刻 t [秒]', 'ω_r·ω_v [(度/秒)²]');
+    lead(fP); zero(fP); path(fP, t, wP, 1, 'ln n'); revDots(fP, wP);
+    timeCharts.push(fP);
 
-    // |ω|
+    // |ω̄_r|（5フレーム平均。s の計算に使う値）
     const absW = run.w.map(Math.abs);
     const wr = extent([absW.slice(1), [0, S.omega0 * 1.1]], 0.05);
-    const f3 = frame('chartW', 170, xr, wr, '時刻 t [秒]', '|ω| [度/秒]');
+    const f3 = frame('chartW', 170, xr, wr, '時刻 t [秒]', '|ω̄_r| [度/秒]');
     lead(f3);
     if (cond.dynamic) {
       [cond.omegaL, S.omega0].forEach(v => {
@@ -740,49 +872,43 @@ const DATA = /*DATA*/;
         timeCharts.forEach(g => { g.cross.setAttribute('x1', g.x(t[i])); g.cross.setAttribute('x2', g.x(t[i])); g.cross.setAttribute('visibility', 'visible'); });
         showTip(ev, 'フレーム ' + i + (i < run.e ? '（助走）' : '') + (rev[i] ? '　反転' : ''), [
           ['t', fmt(t[i], 4) + ' 秒'], ['r', fmt(run.r[i], 3) + '°'], ['v', fmt(run.v[i], 3) + '°'],
-          ['|ω|', fmt(absW[i], 2) + '°/秒'], ['s', fmt(run.s[i], 4)], ['s の式', regimeNames[regime[i]]],
-          ['Δr', sig(run.dr[i]) + '°'], ['Δv', sig(run.dv[i]) + '°'], ['Δr·Δv', sig(prod[i])]]);
+          ['ω_r', fmt(wR[i], 1) + '°/秒'], ['ω_v', fmt(wV[i], 1) + '°/秒'], ['ω_r·ω_v', fmt(wP[i], 0)],
+          ['|ω̄_r|', fmt(absW[i], 2) + '°/秒'], ['s', fmt(run.s[i], 4)], ['s の式', regimeNames[regime[i]]]]);
       });
       f.svg.addEventListener('pointerleave', () => { hideTip(); timeCharts.forEach(g => g.cross.setAttribute('visibility', 'hidden')); });
     });
 
-    // Δv/Δr と r
+    // (Δr, Δv) の散布図：頭が回る向きを正にそろえる（左向きは符号を反対にする）
+    const sg = state.d === 0 ? 1 : -1;
     const pts = [];
-    for (let i = Math.max(1, run.e); i < n; i++) if (run.dr[i] !== 0) pts.push({ i: i, r: (run.r[i] + run.r[i - 1]) / 2, q: run.dv[i] / run.dr[i] });
-    const sEval = run.s.slice(run.e);
-    const sMin = sEval.length ? Math.min(...sEval) : S.s0, sMax = sEval.length ? Math.max(...sEval) : S.s0;
-    const half = s => (!cond.dynamic ? S.width / (2 * S.s0) : cond.width === 'r' ? S.width / (2 * S.s0) : S.width / (2 * s));
-    const edges = [S.phi - half(sMin), S.phi + half(sMin), S.phi - half(sMax), S.phi + half(sMax)];
-    // 止まる直前は Δr がとても小さく Δv/Δr が大きく振れるので、縦軸は ±Q で切る（切った点は三角で示す）
-    const Q = 3, clip = q => Math.max(-Q, Math.min(Q, q));
-    const f5 = frame('chartR', 240, [rg.start - 4, rg.end + 4], extent([pts.map(p => clip(p.q))], 0.1, true), '頭の向き r [度]', 'Δv/Δr');
-    // 塗り分け：フレーム i〜j の間に頭が動いた範囲（r[i−1]〜r[j]）。数えるフレーム（領域に入った後）だけ
-    bands(f5, run.e + 1, (i, j) => [Math.min(run.r[i - 1], run.r[j]), Math.max(run.r[i - 1], run.r[j])]);
-    [rg.start, rg.end].forEach(v => el('line', { x1: f5.x(v), x2: f5.x(v), y1: f5.m.t, y2: f5.H - f5.m.b, class: 'border' }, f5.plot));
-    [S.phi].concat(edges).forEach(v => { if (v > f5.xr[0] && v < f5.xr[1]) el('line', { x1: f5.x(v), x2: f5.x(v), y1: f5.m.t, y2: f5.H - f5.m.b, class: 'ref' }, f5.plot); });
-    if (S.phi > f5.xr[0] && S.phi < f5.xr[1]) text('text', { x: f5.x(S.phi) + 4, y: f5.m.t + 12 }, 'φ', f5.plot);
-    el('line', { x1: f5.m.l, x2: f5.W - f5.m.r, y1: f5.y(0), y2: f5.y(0), class: 'zero' }, f5.plot);
-    pts.forEach(p => {
-      const cls = p.q < 0 ? 'pt neg' : 'pt', cx = f5.x(p.r), cy = f5.y(clip(p.q));
-      if (Math.abs(p.q) <= Q) { el('circle', { cx: cx, cy: cy, r: 4, class: cls }, f5.plot); return; }
-      const s = p.q > 0 ? -1 : 1; // 上に切ったら上向き、下に切ったら下向きの三角
-      el('path', { d: 'M' + (cx - 5) + ' ' + (cy + s * 4) + 'L' + (cx + 5) + ' ' + (cy + s * 4) + 'L' + cx + ' ' + (cy - s * 5) + 'Z', class: cls }, f5.plot);
-    });
+    for (let i = Math.max(1, run.e); i < n; i++) if (run.dr[i] !== 0) pts.push({ i: i, x: sg * run.dr[i], y: sg * run.dv[i], rev: rev[i] });
+    const f5 = frame('chartDR', 260, [0, extent([[0], pts.map(p => p.x)], 0.08)[1]], extent([[0], pts.map(p => p.y)], 0.08),
+      'Δr（頭）[度/フレーム]', 'Δv（視界）[度/フレーム]');
+    revZone(f5); zero(f5);
+    // Δv = Δr の線（視界が頭と同じだけ動く）
+    const dEnd = Math.min(f5.xr[1], f5.yr[1]);
+    if (dEnd > 0) el('line', { x1: f5.x(0), y1: f5.y(0), x2: f5.x(dEnd), y2: f5.y(dEnd), class: 'ref' }, f5.plot);
+    // フレームの順につなぐ細い線
+    let trail = '';
+    pts.forEach(p => { trail += (trail ? 'L' : 'M') + f5.x(p.x).toFixed(1) + ' ' + f5.y(p.y).toFixed(1); });
+    if (trail) el('path', { d: trail, class: 'trail' }, f5.plot);
+    pts.forEach(p => el('circle', { cx: f5.x(p.x), cy: f5.y(p.y), r: 4, class: p.rev ? 'pt neg' : 'pt' }, f5.plot));
     f5.svg.addEventListener('pointermove', ev => {
-      if (!pts.length) return;
-      const rect = f5.svg.getBoundingClientRect(), px = ev.clientX - rect.left;
-      let best = pts[0], bd = Infinity;
-      pts.forEach(p => { const dd = Math.abs(f5.x(p.r) - px); if (dd < bd) { bd = dd; best = p; } });
+      const best = nearest(f5, ev, pts);
+      if (!best) { hideTip(); return; }
       const i = best.i;
-      showTip(ev, 'フレーム ' + i + (best.q < 0 ? '　反転' : ''), [
-        ['r', fmt(run.r[i], 3) + '°'], ['Δv/Δr', sig(best.q)], ['Δr', sig(run.dr[i]) + '°'], ['Δv', sig(run.dv[i]) + '°'],
-        ['|ω|', fmt(absW[i], 2) + '°/秒'], ['s', fmt(run.s[i], 4)], ['s の式', regimeNames[regime[i]]]]);
+      showTip(ev, 'フレーム ' + i + (best.rev ? '　反転' : ''), [
+        ['Δr（頭）', sig(best.x) + '°'], ['Δv（視界）', sig(best.y) + '°'],
+        ['ω_r', fmt(wR[i], 1) + '°/秒'], ['ω_v', fmt(wV[i], 1) + '°/秒'],
+        ['r', fmt(run.r[i], 3) + '°'], ['s', fmt(run.s[i], 4)], ['s の式', regimeNames[regime[i]]]]);
     });
     f5.svg.addEventListener('pointerleave', hideTip);
   }
 
   buildHeatToggle();
   buildHeat();
+  buildAllToggle();
+  buildAll();
   buildControls();
   // 最初は、動的制御で反転があった最初の計算を表示する（無ければ一番上）
   const first = DATA.runs.find(r => DATA.conditions[r.c].dynamic && r.rev > 0) || DATA.runs[0];
@@ -790,7 +916,7 @@ const DATA = /*DATA*/;
   syncControls();
   render();
   let timer = 0;
-  window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(render, 150); });
+  window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => { buildAll(); render(); }, 150); });
 })();
 </script>
 </body>

@@ -10,6 +10,9 @@
 // 【使う値】
 //   設定ファイル（ExperimentConfig）の φ, w, L, s₀, ω₀, N と、本番で使う影響度 k の一覧を使います。
 //   時刻ステップ Δt は 1/90 秒（90Hz）、助走は N + 1 フレーム（6 フレーム）です（Core/ReversalSampling.cs の SamplingSettings）。
+//   加速・減速の角加速度 α は実測で決めます。ExperimentData/ に HMD のフレームログ（*_frames.csv）があれば、
+//   Core/HeadMotionMeasurement.cs で加速・減速の |α| の 50・90・99 パーセントの値を求めて使います。
+//   ログが無いときは仮の値を使い、レポートに「仮の値（実測前）」と表示します。
 //
 // 【他のファイルとの関係】
 //   計算と書き出しは Core/ReversalSampling.cs と Core/ReversalSamplingReport.cs が行います。
@@ -58,15 +61,25 @@ namespace DynamicHighlights.EditorTools
                 FrameCount = Mathf.Max(1, config.velocityFrameCount),
             };
 
-            // ③ 計算して書き出す
             string projectFolder = Path.GetDirectoryName(Application.dataPath) ?? ".";
+
+            // ③ α を実測のフレームログから決める（ログが無ければ仮の値のまま）
+            string dataFolder = Path.Combine(projectFolder, "ExperimentData");
+            string[] logs = Directory.Exists(dataFolder)
+                ? Directory.GetFiles(dataFolder, "*_frames.csv", SearchOption.AllDirectories)
+                : new string[0];
+            MeasuredHeadMotion measured = HeadMotionMeasurement.Measure(logs, settings.FrameCount);
+            if (measured != null) settings.UseMeasurement(measured);
+            else Debug.LogWarning("[ReversalSampling] ExperimentData/ に使えるフレームログが無いので、α は仮の値です（結論には使わないでください）。");
+
+            // ④ 計算して書き出す
             string folder = Path.Combine(projectFolder, "Docs", "反転の機械的サンプリング");
             var runs = ReversalSamplingReport.Write(folder, settings, config.experimentInfluences);
 
             int reversedRuns = runs.FindAll(r => r.Stats.Reversed > 0).Count;
             Debug.Log($"[ReversalSampling] {runs.Count} 回計算し、反転があったのは {reversedRuns} 回でした。出力先：{folder}");
 
-            // ④ レポートをブラウザで開く
+            // ⑤ レポートをブラウザで開く
             Application.OpenURL("file:///" + Path.Combine(folder, "report.html").Replace('\\', '/'));
         }
     }

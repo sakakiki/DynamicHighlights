@@ -120,6 +120,36 @@ namespace DynamicHighlights.Core
 
         /// <summary>助走の時間 [秒]（助走のフレーム数 × Δt）</summary>
         public double LeadIn => LeadInFrames * TimeStep;
+
+        /// <summary>
+        /// 加速の動きで試す角加速度 α [度/秒²]。
+        /// <para>
+        /// α は実測して決めます（2026-12 の教授の指摘）。HMD のフレームログがあれば、メニューが
+        /// HeadMotionMeasurement で |α| の分布を求め、その百分位の値をここに入れます。
+        /// 実測のログが無いあいだは、下の仮の値（ReversalSampling.ProvisionalAlphas）を使い、レポートにそのことを書きます。
+        /// </para>
+        /// </summary>
+        public float[] AccelerationAlphas = (float[])ReversalSampling.ProvisionalAlphas.Clone();
+
+        /// <summary>減速の動きで試す角加速度 α [度/秒²]（加速と同じく実測で決める）</summary>
+        public float[] DecelerationAlphas = (float[])ReversalSampling.ProvisionalAlphas.Clone();
+
+        /// <summary>α の出どころの説明（レポートに表示する）。実測の結果を使ったときは Measurement も入れる。</summary>
+        public string AlphaSource = "仮の値（実測前）";
+
+        /// <summary>α を実測から決めたときの、実測の結果（無ければ null）</summary>
+        public MeasuredHeadMotion Measurement;
+
+        /// <summary>
+        /// 実測の結果から、試す α を決めます（加速・減速それぞれ、|α| の百分位の値）。
+        /// </summary>
+        public void UseMeasurement(MeasuredHeadMotion measurement)
+        {
+            Measurement = measurement;
+            AccelerationAlphas = (float[])measurement.AccelerationAlphas.Clone();
+            DecelerationAlphas = (float[])measurement.DecelerationAlphas.Clone();
+            AlphaSource = $"実測（フレームログ {measurement.Files} 個・{measurement.Frames} フレーム）の |α| の百分位";
+        }
     }
 
     /// <summary>1回の計算で使う、頭の動きです。</summary>
@@ -136,6 +166,20 @@ namespace DynamicHighlights.Core
             Speed = speed;
             Region = region;
             Direction = direction;
+        }
+
+        /// <summary>
+        /// 角加速度 α を指定して、加速・減速の動きを作ります（α は実測した値を使う）。
+        /// <para>
+        /// 加速は領域の端で止まった状態から α で速くなり、減速は α で遅くなって反対の端でちょうど止まります。
+        /// いちばん速いときの速さは、等加速度運動の式 ω_max² = 2αD より ω_max = √(2αD) です（D は領域の長さ）。
+        /// </para>
+        /// </summary>
+        public static SamplingMotion FromAlpha(MotionKind kind, float alpha, SamplingRegion region, TurnDirection direction)
+        {
+            if (kind == MotionKind.Constant) throw new ArgumentException("定速には α がありません。コンストラクタで速さを指定してください。");
+            float peak = (float)Math.Sqrt(2.0 * alpha * region.Length);
+            return new SamplingMotion(kind, peak, region, direction);
         }
 
         /// <summary>
@@ -347,18 +391,25 @@ namespace DynamicHighlights.Core
         /// <summary>定速で試す角速度 [度/秒]</summary>
         public static readonly float[] DefaultConstantSpeeds = { 15f, 30f, 45f, 60f, 90f };
 
-        /// <summary>加速・減速で試す、いちばん速いときの角速度 ω_max [度/秒]</summary>
-        public static readonly float[] DefaultPeakSpeeds = { 45f, 90f, 180f };
+        /// <summary>
+        /// 実測のログが無いときに使う、仮の角加速度 α [度/秒²]。
+        /// <para>
+        /// 以前の版（20° の領域を 0 ↔ 45, 90, 180°/秒 で加速・減速）とほぼ同じ大きさです。
+        /// 実測していない値なので、結論には使わないでください（レポートにも「仮の値」と表示します）。
+        /// </para>
+        /// </summary>
+        public static readonly float[] ProvisionalAlphas = { 50f, 200f, 800f };
 
         /// <summary>
-        /// 1つの領域と向きについて、調べる動きの一覧を返します（定速 5 種類、加速 3 種類、減速 3 種類）。
+        /// 1つの領域と向きについて、調べる動きの一覧を返します。
+        /// 定速（DefaultConstantSpeeds）、加速（settings.AccelerationAlphas）、減速（settings.DecelerationAlphas）の順です。
         /// </summary>
-        public static List<SamplingMotion> DefaultMotions(SamplingRegion region, TurnDirection direction)
+        public static List<SamplingMotion> DefaultMotions(SamplingRegion region, TurnDirection direction, SamplingSettings settings)
         {
             var list = new List<SamplingMotion>();
             foreach (float speed in DefaultConstantSpeeds) list.Add(new SamplingMotion(MotionKind.Constant, speed, region, direction));
-            foreach (float speed in DefaultPeakSpeeds) list.Add(new SamplingMotion(MotionKind.Accelerate, speed, region, direction));
-            foreach (float speed in DefaultPeakSpeeds) list.Add(new SamplingMotion(MotionKind.Decelerate, speed, region, direction));
+            foreach (float alpha in settings.AccelerationAlphas) list.Add(SamplingMotion.FromAlpha(MotionKind.Accelerate, alpha, region, direction));
+            foreach (float alpha in settings.DecelerationAlphas) list.Add(SamplingMotion.FromAlpha(MotionKind.Decelerate, alpha, region, direction));
             return list;
         }
 

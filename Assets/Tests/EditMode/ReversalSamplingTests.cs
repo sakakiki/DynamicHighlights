@@ -9,6 +9,7 @@
 //   ・動きの作り方（Δt が 1/90 秒、領域の端から端まで動く、左向きは右向きの逆）
 //   ・1フレームの計算が本番と同じ順番（ω → s → 幅 → v）になっていること
 //   ・s が一定（先行研究）の定速では反転しないこと
+//   ・α を指定した動き（ω_max = √(2αD)）と、実測のログから α を求める計算（HeadMotionMeasurement）
 // =====================================================================
 
 using System.Collections.Generic;
@@ -176,6 +177,84 @@ namespace DynamicHighlights.Tests
             List<SamplingRun> runs = ReversalSamplingReport.RunAll(settings, new[] { 0.01f, 0.02f, 0.04f });
             // 条件 7 × 領域 3 × 向き 2 × 動き 11
             Assert.AreEqual(7 * 3 * 2 * 11, runs.Count);
+        }
+        [Test]
+        public void αを指定した減速は領域の端で止まり速さはルート2αD()
+        {
+            var motion = SamplingMotion.FromAlpha(MotionKind.Decelerate, 200f, Near, TurnDirection.Right);
+            Assert.AreEqual(200f, motion.Alpha, 1e-2f);
+            Assert.AreEqual((float)System.Math.Sqrt(2.0 * 200.0 * 20.0), motion.Speed, 1e-3f); // ω_max = √(2αD)
+            Assert.AreEqual(Near.End, motion.PositionAt(motion.Duration), 1e-3f);
+        }
+
+        [Test]
+        public void 動きの一覧は設定のαを使う()
+        {
+            var settings = new SamplingSettings
+            {
+                AccelerationAlphas = new[] { 100f, 300f },
+                DecelerationAlphas = new[] { 150f },
+            };
+            List<SamplingMotion> motions = ReversalSampling.DefaultMotions(Near, TurnDirection.Right, settings);
+            Assert.AreEqual(ReversalSampling.DefaultConstantSpeeds.Length + 3, motions.Count);
+            int first = ReversalSampling.DefaultConstantSpeeds.Length;
+            Assert.AreEqual(MotionKind.Accelerate, motions[first].Kind);
+            Assert.AreEqual(100f, motions[first].Alpha, 1e-2f);
+            Assert.AreEqual(300f, motions[first + 1].Alpha, 1e-2f);
+            Assert.AreEqual(MotionKind.Decelerate, motions[first + 2].Kind);
+            Assert.AreEqual(150f, motions[first + 2].Alpha, 1e-2f);
+        }
+
+        [Test]
+        public void 百分位は線形補間()
+        {
+            var sorted = new List<float> { 10f, 20f, 30f, 40f, 50f };
+            Assert.AreEqual(30f, HeadMotionMeasurement.Percentile(sorted, 50f), 1e-4f);
+            Assert.AreEqual(46f, HeadMotionMeasurement.Percentile(sorted, 90f), 1e-4f);
+            Assert.AreEqual(50f, HeadMotionMeasurement.Percentile(sorted, 100f), 1e-4f);
+            Assert.AreEqual(0f, HeadMotionMeasurement.Percentile(new List<float>(), 50f));
+        }
+
+        [Test]
+        public void 一定の加速と減速のログからαが求まる()
+        {
+            // 90Hz のログ：0.5 秒止まる → α = 300 で 0.5 秒加速 → α = 300 で 0.5 秒減速 → 0.5 秒止まる
+            const double dt = 1.0 / 90.0, a = 300.0;
+            var times = new List<double>();
+            var yaws = new List<float>();
+            for (int n = 0; n <= 180; n++)
+            {
+                double t = n * dt, r;
+                if (t <= 0.5) r = 0.0;
+                else if (t <= 1.0) r = 0.5 * a * (t - 0.5) * (t - 0.5);
+                else if (t <= 1.5) r = 37.5 + 150.0 * (t - 1.0) - 0.5 * a * (t - 1.0) * (t - 1.0);
+                else r = 75.0;
+                times.Add(t);
+                yaws.Add((float)r);
+            }
+            var accelerations = new List<float>();
+            var decelerations = new List<float>();
+            HeadMotionMeasurement.CollectAlphas(times, yaws, 5, HeadMotionMeasurement.DefaultMinOmega, accelerations, decelerations);
+            MeasuredHeadMotion m = HeadMotionMeasurement.Summarize(accelerations, decelerations, 1, new[] { 50f }, HeadMotionMeasurement.DefaultMinOmega);
+            Assert.IsNotNull(m);
+            // 加速・減速の真ん中あたりでは、ちょうど α = 300 になる（切り替わりの前後だけ平均でずれる）
+            Assert.AreEqual(300f, m.AccelerationAlphas[0], 1f);
+            Assert.AreEqual(300f, m.DecelerationAlphas[0], 1f);
+        }
+
+        [Test]
+        public void 実測を使うと設定のαが置き換わる()
+        {
+            var settings = new SamplingSettings();
+            var measured = new MeasuredHeadMotion
+            {
+                Files = 2, Frames = 100, Percentiles = new[] { 50f, 90f },
+                AccelerationAlphas = new[] { 120f, 400f }, DecelerationAlphas = new[] { 90f, 350f },
+            };
+            settings.UseMeasurement(measured);
+            CollectionAssert.AreEqual(new[] { 120f, 400f }, settings.AccelerationAlphas);
+            CollectionAssert.AreEqual(new[] { 90f, 350f }, settings.DecelerationAlphas);
+            StringAssert.Contains("実測", settings.AlphaSource);
         }
     }
 }

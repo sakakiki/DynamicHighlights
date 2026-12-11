@@ -396,6 +396,15 @@ svg .ln { fill: none; stroke-width: 2; stroke-linejoin: round; }
 svg .ln.s1 { stroke: var(--series-1); } svg .ln.s2 { stroke: var(--series-2); } svg .ln.n { stroke: var(--neutral); }
 svg .revzone { fill: rgba(220,60,61,0.08); }
 .eqrow { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+table.cmp { border-collapse: collapse; font-size: 12px; width: 100%; }
+table.cmp th { font-weight: normal; color: var(--text-secondary); text-align: left; padding: 2px 6px; vertical-align: bottom; }
+table.cmp th.grp { text-align: center; border-bottom: 1px solid var(--border); }
+table.cmp th.num, table.cmp td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.cmp td { padding: 2px 6px; white-space: nowrap; border-top: 1px solid var(--border); }
+table.cmp tbody tr { cursor: pointer; }
+table.cmp tbody tr:hover td { background: var(--page); }
+table.cmp td.worse { color: rgb(200,40,40); font-weight: bold; background: rgba(220,60,61,0.10); }
+table.cmp tfoot td { font-weight: bold; color: var(--text-primary); border-top: 2px solid var(--border); padding-top: 4px; }
 svg .diag { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 4 3; }
 svg .paneltitle { font-size: 12px; font-weight: 600; fill: var(--text-primary, currentColor); }
 svg .trail { fill: none; stroke: var(--text-secondary); stroke-width: 1; opacity: 0.4; }
@@ -453,6 +462,11 @@ svg .rg0 { fill: var(--rg0); } svg .rg1 { fill: var(--rg1); } svg .rg2 { fill: v
 たとえば (Δr, Δv) = (10, −1) と (1, −10) は、Δr·Δv ではどちらも −10 で区別できませんが、この図では右下の浅い所と左下の深い所に分かれます。
 <b>縦と横は同じ倍率</b>（1° が同じ長さ）にして、左に幅を v で固定、右に r で固定を並べました（軸の範囲も同じ）。そのため、原点から点へ引いた線の傾きがそのまま −Δv/|Δr|（頭の動きに対して視界がどれだけ逆に動いたか）になり、原点からの距離が動きの大きさになります。点線は Δv = −|Δr|（視界が頭と同じ大きさだけ逆に動く）で、これより下は、視界が頭より大きく逆に動いたフレームです。色と形は影響度 k です。点を押すと、その計算のグラフ（下の4.）を表示します。</p>
 <div class='card'><div id='chartAll' class='eqrow'></div><div class='legend' id='legendAll'></div></div>
+
+<h3>v で固定と r で固定の比べ（組ごと）</h3>
+<p class='note'>上の散布図では、v で固定と r で固定のどの点どうしが同じ動きなのか分からないので、同じ k・領域・向き・動きの組で、幅の固定だけが違う2つの計算を1行に並べました。どちらかで反転があった組だけを載せています。
+<b>値が大きい（悪い）方を赤く</b>しています（0.005° 未満の差は同じとみなす）。右向きと左向きは見どころをはさんで鏡写しなので、「見どころの奥・右向き」と「見どころの手前・左向き」は同じ値になります。行を押すと、v で固定の計算を下の4.に表示します。</p>
+<div class='card'><div id='cmpTable'></div></div>
 
 <h2>4. 1回の計算のグラフ</h2>
 <div class='controls'>
@@ -808,6 +822,65 @@ const DATA = /*DATA*/;
     });
   }
 
+  // ---------- v で固定と r で固定の比べ（組ごとの表） ----------
+  // 同じ k・領域・向き・動きで、幅の固定だけが違う2つの計算を1行に並べる。
+  // どちらかで反転があった組だけを載せ、値が大きい（悪い）方を強調する。
+  function buildCmp() {
+    const box = document.getElementById('cmpTable');
+    box.textContent = '';
+    const same = 0.005; // これより差が小さい値は「同じ」とみなす [度]
+    const rows = [];
+    kList.forEach(k => {
+      const vi = DATA.conditions.findIndex(c => c.dynamic && c.k === k && c.width === 'v');
+      const ri = DATA.conditions.findIndex(c => c.dynamic && c.k === k && c.width === 'r');
+      if (vi < 0 || ri < 0) return;
+      DATA.regions.forEach((rg, g) => [0, 1].forEach(d => DATA.motions.forEach((mo, m) => {
+        const v = byKey.get(key(vi, g, m, d)), r = byKey.get(key(ri, g, m, d));
+        if (v && r && v.rev + r.rev > 0) rows.push({ k, g, m, d, vi, ri, v, r });
+      })));
+    });
+    if (!rows.length) { box.textContent = '反転した組はありません。'; return; }
+    const table = html('table', 'cmp', null, box);
+    const head = html('thead', null, null, table);
+    const h1 = html('tr', null, null, head);
+    [['k', 2], ['領域・向き', 2], ['動き', 2]].forEach(([s, rs]) => { const th = html('th', null, s, h1); th.rowSpan = rs; });
+    [['反転したフレーム', 2], ['逆向きの |Δv| の合計 [°]', 2], ['逆向きの |Δv| の最大 [°]', 3]].forEach(([s, cs]) => { const th = html('th', 'grp', s, h1); th.colSpan = cs; });
+    const h2 = html('tr', null, null, head);
+    ['v 固定', 'r 固定', 'v 固定', 'r 固定', 'v 固定', 'r 固定', '差（v − r）'].forEach(s => html('th', 'num', s, h2));
+    const body = html('tbody', null, null, table);
+    // 2つの値を並べ、大きい方（悪い方）に worse を付ける
+    function pair(tr, a, b, digits, eps) {
+      const ta = html('td', 'num', digits === 0 ? String(a) : fmt(a, digits), tr), tb = html('td', 'num', digits === 0 ? String(b) : fmt(b, digits), tr);
+      if (a - b > eps) ta.classList.add('worse'); else if (b - a > eps) tb.classList.add('worse');
+    }
+    let tot = { vn: 0, rn: 0, vs: 0, rs: 0, vMax: 0, rMax: 0, eqMax: 0 };
+    rows.forEach(row => {
+      const tr = html('tr', null, null, body);
+      html('td', null, String(row.k), tr);
+      html('td', null, DATA.regions[row.g].name + '・' + DATA.directions[row.d], tr);
+      html('td', null, motionLabel(row.m, row.g), tr);
+      pair(tr, row.v.rev, row.r.rev, 0, 0.5);
+      pair(tr, row.v.bsum, row.r.bsum, 2, same);
+      pair(tr, row.v.bmax, row.r.bmax, 2, same);
+      const diff = row.v.bmax - row.r.bmax;
+      html('td', 'num', (diff > 0 ? '+' : '') + fmt(diff, 2), tr);
+      tot.vn += row.v.rev; tot.rn += row.r.rev; tot.vs += row.v.bsum; tot.rs += row.r.bsum;
+      if (diff > same) tot.vMax++; else if (-diff > same) tot.rMax++; else tot.eqMax++;
+      // 行を押すと、v で固定の計算を下の4.に表示する
+      tr.addEventListener('click', () => {
+        Object.assign(state, { c: row.vi, g: row.g, m: row.m, d: row.d });
+        syncControls(); render();
+        document.getElementById('runinfo').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+    const foot = html('tfoot', null, null, table);
+    const tf = html('tr', null, null, foot);
+    const lab = html('td', null, '合計（' + rows.length + ' 組）', tf); lab.colSpan = 3;
+    pair(tf, tot.vn, tot.rn, 0, 0.5);
+    pair(tf, tot.vs, tot.rs, 1, 0.05);
+    const c = html('td', 'num', '大きい方：v 固定 ' + tot.vMax + ' 組・r 固定 ' + tot.rMax + ' 組・同じ ' + tot.eqMax + ' 組', tf); c.colSpan = 3;
+  }
+
   // ---------- 1回の計算を描く ----------
   let timeCharts = [];
   let showRegime = true; // s の式で塗り分けるか
@@ -958,6 +1031,7 @@ const DATA = /*DATA*/;
   buildHeat();
   buildAllLegend();
   buildAll();
+  buildCmp();
   buildControls();
   // 最初は、動的制御で反転があった最初の計算を表示する（無ければ一番上）
   const first = DATA.runs.find(r => DATA.conditions[r.c].dynamic && r.rev > 0) || DATA.runs[0];

@@ -8,11 +8,16 @@
 //       （2026-12-11 の教授の指摘「α は実測して決める。適当に決めない」）
 //   以前の「標準角速度測定モード」に α の計測を足して、1つにまとめたものです。
 //
+// 【α は2種類を並べて測る】（求め方は Core/HeadMotionMeasurement.cs）
+//   ・α（制御が受ける α。主に使う値）…… ω̄ の1フレームごとの差 (ω̄ₙ − ω̄ₙ₋₁)/Δt
+//       制御は5フレーム平均の ω̄ から s を決めるので、反転の式の α はこれです（5フレーム平均の α と同じ）。
+//   ・α（なめらか。比べるための値）…… N フレーム離れた ω̄ の差 (ω̄ₙ − ω̄ₙ₋₅)/(5Δt)
+//       上をさらに5フレーム平均したもの。HMD の小さな揺れは消えるが、短く鋭いピークは小さく出る。
+//   2つの差が大きいときは、揺れや一瞬の飛びがピークに入っている疑いがあります。
+//
 // 【できること】
 //   ・VR の視界の正面と実験者パネルに、いまの角速度 |ω| と角加速度 α を出し続ける
-//       |ω| … 本研究の計算（直近 N フレームの単純平均）
-//       α  … N フレーム離れた ω̄ の差を時間で割ったもの（Core/HeadMotionMeasurement.cs）
-//              速さが増えていれば「加速」、減っていれば「減速」と表示する
+//       速さが増えていれば「加速」、減っていれば「減速」と表示する
 //   ・コントローラーのトリガーを引いている間を1回の計測として、
 //       |ω| の平均（時間で重みを付ける）と、加速・減速それぞれのピーク（いちばん大きい |α|）を測る
 //       引いている間 … 経過時間・途中の平均・途中のピークを表示
@@ -21,8 +26,11 @@
 //
 // 【保存するファイル】（1回の計測 = 1ファイル）
 //   ExperimentData/HeadMotion/被験者ID_HeadMotion_日時_frames.csv
-//   列：frame, trial_time_s, r_deg, omega_deg_per_s, alpha_deg_per_s2（α がまだ求まらないときは空欄）
-//   メニュー「反転の機械的サンプリング」は、このフォルダの全ファイルのピークの最小・中央値・最大を α に使います。
+//   列：frame, trial_time_s, r_deg, omega_deg_per_s,
+//       alpha_deg_per_s2（制御が受ける α）, alpha_smooth_deg_per_s2（なめらかにした α）
+//       （α がまだ求まらないときは空欄）
+//   メニュー「反転の機械的サンプリング」は、このフォルダの全ファイルの「制御が受ける α」のピークの
+//   最小・中央値・最大を α に使います。
 //
 // 【他のファイルとの関係】
 //   GazeDirectionController（r と ω を読む）、ControllerInput（トリガー）、
@@ -52,8 +60,10 @@ namespace DynamicHighlights
         {
             public float Average;      // 平均の |ω| [度/秒]
             public float Duration;     // 測った時間 [秒]
-            public float Acceleration; // 加速のピーク [度/秒²]（無ければ 0）
-            public float Deceleration; // 減速のピーク [度/秒²]（無ければ 0）
+            public float Acceleration; // 加速のピーク（制御が受ける α）[度/秒²]（無ければ 0）
+            public float Deceleration; // 減速のピーク（制御が受ける α）[度/秒²]（無ければ 0）
+            public float SmoothAcceleration; // 加速のピーク（なめらかにした α）[度/秒²]
+            public float SmoothDeceleration; // 減速のピーク（なめらかにした α）[度/秒²]
         }
 
         /// <summary>フレームログを置くフォルダの名前（ExperimentData の中）</summary>
@@ -71,13 +81,18 @@ namespace DynamicHighlights
 
         private readonly List<Result> _results = new List<Result>(); // 過去の計測結果（実行中だけ保持）
         private readonly TimeWeightedAverage _current = new TimeWeightedAverage();
-        private readonly AlphaPeaks _peaks = new AlphaPeaks();
-        private AngularAccelerationEstimator _acceleration;
+        private readonly AlphaPeaks _peaks = new AlphaPeaks();       // 制御が受ける α のピーク
+        private readonly AlphaPeaks _smoothPeaks = new AlphaPeaks(); // なめらかにした α のピーク
+        private AngularAccelerationEstimator _alpha;       // 制御が受ける α（ω̄ の1フレームごとの差）
+        private AngularAccelerationEstimator _smoothAlpha; // なめらかにした α（N フレーム離れた ω̄ の差）
         private bool _measuring;
         private StreamWriter _writer;      // 計測中のフレームログ
         private int _frame;
-        private MeasuredHeadMotion _folderSummary; // 保存した記録すべての集計（ボタンを押したときに作る）
-        private bool _summaryRequested;            // 集計のボタンを押したか
+        private MeasuredHeadMotion _folderSummary;       // 保存した記録すべての集計（制御が受ける α）
+        private MeasuredHeadMotion _folderSmoothSummary; // 同じく、なめらかにした α
+        private bool _summaryRequested;                  // 集計のボタンを押したか
+
+        private int FrameCount => flow.config != null ? Mathf.Max(1, flow.config.velocityFrameCount) : 5;
 
         public override string NotReadyReason
         {
@@ -95,7 +110,9 @@ namespace DynamicHighlights
             _measuring = false;
             _current.Reset();
             _peaks.Reset();
-            _acceleration = new AngularAccelerationEstimator(flow.config != null ? flow.config.velocityFrameCount : 5);
+            _smoothPeaks.Reset();
+            _alpha = AngularAccelerationEstimator.Create(AlphaDefinition.PerFrame, FrameCount);
+            _smoothAlpha = AngularAccelerationEstimator.Create(AlphaDefinition.Smoothed, FrameCount);
             flow.controller.Recenter();
         }
 
@@ -117,7 +134,9 @@ namespace DynamicHighlights
             if (!IsActive) return;
 
             float omega = flow.controller.Omega;
-            _acceleration.AddSample(Time.timeAsDouble, omega); // α は計測していないときも求め続ける（いまの値を出すため）
+            // α は計測していないときも求め続ける（いまの値を出すため）
+            _alpha.AddSample(Time.timeAsDouble, omega);
+            _smoothAlpha.AddSample(Time.timeAsDouble, omega);
             bool held = flow.controllerInput.TriggerHeld;
 
             if (held && !_measuring) StartMeasurement(); // 引き始め：新しい計測を始める
@@ -125,7 +144,8 @@ namespace DynamicHighlights
             if (held)
             {
                 _current.Add(Mathf.Abs(omega), Time.deltaTime);
-                if (_acceleration.HasValue) _peaks.Add(omega, _acceleration.Alpha, HeadMotionMeasurement.DefaultMinOmega);
+                if (_alpha.HasValue) _peaks.Add(omega, _alpha.Alpha, HeadMotionMeasurement.DefaultMinOmega);
+                if (_smoothAlpha.HasValue) _smoothPeaks.Add(omega, _smoothAlpha.Alpha, HeadMotionMeasurement.DefaultMinOmega);
                 WriteFrame(omega);
             }
             else if (_measuring)
@@ -145,13 +165,15 @@ namespace DynamicHighlights
             _measuring = true;
             _current.Reset();
             _peaks.Reset();
+            _smoothPeaks.Reset();
             _frame = 0;
 
             Directory.CreateDirectory(OutputFolder);
             string fileName = $"{flow.participantId}_HeadMotion_{DateTime.Now:yyyyMMdd_HHmmss}_frames.csv";
             // UTF-8（BOM付き）：Excel で開いても日本語が文字化けしない（ExperimentLogger と同じ）
             _writer = new StreamWriter(Path.Combine(OutputFolder, fileName), false, new UTF8Encoding(true));
-            _writer.WriteLine("frame,trial_time_s,r_deg,omega_deg_per_s,alpha_deg_per_s2");
+            _writer.WriteLine("frame,trial_time_s,r_deg,omega_deg_per_s," +
+                              HeadMotionMeasurement.PerFrameColumn + "," + HeadMotionMeasurement.SmoothedColumn);
         }
 
         private void FinishMeasurement()
@@ -167,6 +189,8 @@ namespace DynamicHighlights
                     Duration = _current.Duration,
                     Acceleration = _peaks.Acceleration,
                     Deceleration = _peaks.Deceleration,
+                    SmoothAcceleration = _smoothPeaks.Acceleration,
+                    SmoothDeceleration = _smoothPeaks.Deceleration,
                 });
             }
         }
@@ -174,9 +198,10 @@ namespace DynamicHighlights
         private void WriteFrame(float omega)
         {
             if (_writer == null) return;
-            string alpha = _acceleration.HasValue ? _acceleration.Alpha.ToString("F1", Invariant) : "";
-            _writer.WriteLine(string.Format(Invariant, "{0},{1:F4},{2:F3},{3:F3},{4}",
-                _frame, _current.Duration, flow.controller.RealYaw, omega, alpha));
+            string alpha = _alpha.HasValue ? _alpha.Alpha.ToString("F1", Invariant) : "";
+            string smooth = _smoothAlpha.HasValue ? _smoothAlpha.Alpha.ToString("F1", Invariant) : "";
+            _writer.WriteLine(string.Format(Invariant, "{0},{1:F4},{2:F3},{3:F3},{4},{5}",
+                _frame, _current.Duration, flow.controller.RealYaw, omega, alpha, smooth));
             _frame++;
         }
 
@@ -191,18 +216,22 @@ namespace DynamicHighlights
         // 表示
         // =================================================================
 
-        /// <summary>いまの α を「+350 °/秒²（加速）」のような文字にします（ほぼ止まっているときは —）。</summary>
-        private string DescribeCurrentAlpha(float omega)
+        /// <summary>いまの α を「350 °/秒²（加速）」のような文字にします（ほぼ止まっているときは —）。</summary>
+        private static string DescribeCurrentAlpha(AngularAccelerationEstimator estimator, float omega)
         {
-            if (_acceleration == null || !_acceleration.HasValue) return "—";
-            int kind = AngularAccelerationEstimator.Classify(omega, _acceleration.Alpha, HeadMotionMeasurement.DefaultMinOmega);
+            if (estimator == null || !estimator.HasValue) return "—";
+            int kind = AngularAccelerationEstimator.Classify(omega, estimator.Alpha, HeadMotionMeasurement.DefaultMinOmega);
             if (kind == 0) return "—（ほぼ止まっている）";
-            return $"{Mathf.Abs(_acceleration.Alpha):F0} °/秒²（{(kind > 0 ? "加速" : "減速")}）";
+            return $"{Mathf.Abs(estimator.Alpha):F0} °/秒²（{(kind > 0 ? "加速" : "減速")}）";
         }
 
         private static string Peak(float value) => value > 0f ? $"{value:F0}" : "—";
 
-        /// <summary>VR の視界に出す文章を作ります。</summary>
+        /// <summary>加速・減速のピークを「加速 500・減速 700（なめらか 400・600）」の形にします。</summary>
+        private static string Peaks(float acc, float dec, float smoothAcc, float smoothDec) =>
+            $"加速 {Peak(acc)}・減速 {Peak(dec)} °/秒²（なめらか {Peak(smoothAcc)}・{Peak(smoothDec)}）";
+
+        /// <summary>VR の視界に出す文章を作ります（被験者が見るので、主に使う値だけ出す）。</summary>
         private string BuildDisplayText(float omega)
         {
             string status;
@@ -223,7 +252,7 @@ namespace DynamicHighlights
                 status = "トリガーを引いている間を計測します";
             }
 
-            return $"【頭の動きの計測】\n\nいまの角速度　{Mathf.Abs(omega):F0} °/秒\nいまの角加速度　{DescribeCurrentAlpha(omega)}\n\n{status}";
+            return $"【頭の動きの計測】\n\nいまの角速度　{Mathf.Abs(omega):F0} °/秒\nいまの角加速度　{DescribeCurrentAlpha(_alpha, omega)}\n\n{status}";
         }
 
         public override void DrawPanel()
@@ -231,13 +260,15 @@ namespace DynamicHighlights
             var small = new GUIStyle(GUI.skin.label) { fontSize = 14, wordWrap = true };
             float omega = flow.controller.Omega;
             GUILayout.Label("頭の動きの計測モード（標準角速度 ω_std と角加速度 α）");
-            GUILayout.Label($"いまの |ω| = {Mathf.Abs(omega):F1} °/秒　いまの α = {DescribeCurrentAlpha(omega)}");
+            GUILayout.Label($"いまの |ω| = {Mathf.Abs(omega):F1} °/秒");
+            GUILayout.Label($"いまの α = {DescribeCurrentAlpha(_alpha, omega)}　なめらか {DescribeCurrentAlpha(_smoothAlpha, omega)}", small);
             if (_measuring)
             {
-                GUILayout.Label($"計測中 {_current.Duration:F1} 秒　平均 |ω| {_current.Average:F1}　" +
-                                $"ピーク 加速 {Peak(_peaks.Acceleration)}・減速 {Peak(_peaks.Deceleration)} °/秒²");
+                GUILayout.Label($"計測中 {_current.Duration:F1} 秒　平均 |ω| {_current.Average:F1}　ピーク " +
+                                Peaks(_peaks.Acceleration, _peaks.Deceleration, _smoothPeaks.Acceleration, _smoothPeaks.Deceleration), small);
             }
-            GUILayout.Label("トリガー（キーボードは T）を引いている間を1回の計測として、|ω| の平均と、加速・減速のピークを測ります。", small);
+            GUILayout.Label("トリガー（キーボードは T）を引いている間を1回の計測として、|ω| の平均と、加速・減速のピークを測ります。" +
+                            "α は制御が受ける値（ω̄ の1フレームごとの差）、「なめらか」は比べるための値（5フレーム離れた差）です。", small);
 
             if (_results.Count == 0)
             {
@@ -250,7 +281,7 @@ namespace DynamicHighlights
                 {
                     Result r = _results[i];
                     GUILayout.Label($"　{i + 1}回目（{r.Duration:F1} 秒）：平均 |ω| {r.Average:F1} °/秒　" +
-                                    $"ピーク 加速 {Peak(r.Acceleration)}・減速 {Peak(r.Deceleration)} °/秒²", small);
+                                    Peaks(r.Acceleration, r.Deceleration, r.SmoothAcceleration, r.SmoothDeceleration), small);
                 }
                 GUILayout.Label($"全 {_results.Count} 回の平均 |ω| の平均：{_results.Average(r => r.Average):F1} °/秒" +
                                 $"（設定の標準角速度 {flow.config.OmegaStd:F1}）", small);
@@ -262,7 +293,8 @@ namespace DynamicHighlights
             if (GUILayout.Button("保存した記録すべてのピークを集計", GUILayout.Height(26)))
             {
                 string[] files = Directory.Exists(OutputFolder) ? Directory.GetFiles(OutputFolder, "*_frames.csv") : new string[0];
-                _folderSummary = HeadMotionMeasurement.Measure(files);
+                _folderSummary = HeadMotionMeasurement.Measure(files, AlphaDefinition.PerFrame, FrameCount);
+                _folderSmoothSummary = HeadMotionMeasurement.Measure(files, AlphaDefinition.Smoothed, FrameCount);
                 _summaryRequested = true;
             }
             if (_summaryRequested && _folderSummary == null)
@@ -271,13 +303,19 @@ namespace DynamicHighlights
             }
             else if (_folderSummary != null)
             {
-                string Join(float[] values) => string.Join("・", values.Select(v => v.ToString("F0", Invariant)));
-                string labels = string.Join("・", _folderSummary.Labels);
-                GUILayout.Label($"全 {_folderSummary.Files} 回の計測のピークの{labels}：" +
-                                $"加速 {Join(_folderSummary.AccelerationAlphas)}、減速 {Join(_folderSummary.DecelerationAlphas)} °/秒²", small);
-                GUILayout.Label("メニュー「反転の機械的サンプリング」は、この値を α に使います。", small);
+                GUILayout.Label($"全 {_folderSummary.Files} 回の計測のピークの{string.Join("・", _folderSummary.Labels)}：", small);
+                GUILayout.Label($"　α　　　{DescribeSummary(_folderSummary)}", small);
+                if (_folderSmoothSummary != null) GUILayout.Label($"　なめらか {DescribeSummary(_folderSmoothSummary)}", small);
+                GUILayout.Label("メニュー「反転の機械的サンプリング」は、上の α（制御が受ける値）を使います。", small);
             }
             GUILayout.Label($"保存先：{OutputFolder}", new GUIStyle(small) { fontSize = 12 });
+        }
+
+        /// <summary>集計を「加速 100・300・800、減速 …」の形にします。</summary>
+        private static string DescribeSummary(MeasuredHeadMotion m)
+        {
+            string Join(float[] values) => string.Join("・", values.Select(v => v.ToString("F0", Invariant)));
+            return $"加速 {Join(m.AccelerationAlphas)}、減速 {Join(m.DecelerationAlphas)} °/秒²";
         }
     }
 }

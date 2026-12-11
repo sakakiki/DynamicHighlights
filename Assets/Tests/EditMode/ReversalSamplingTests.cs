@@ -219,9 +219,22 @@ namespace DynamicHighlights.Tests
         public void 一定の加速と減速のログから加速と減速のピークが求まる()
         {
             // 90Hz のログ：0.5 秒止まる → α = 300 で 0.5 秒加速 → α = 300 で 0.5 秒減速 → 0.5 秒止まる
-            const double dt = 1.0 / 90.0, a = 300.0;
             var times = new List<double>();
             var yaws = new List<float>();
+            ConstantAccelerationYaw(times, yaws);
+            AlphaPeaks peaks = HeadMotionMeasurement.PeaksFromYaw(times, yaws, 5);
+            AlphaPeaks smooth = HeadMotionMeasurement.PeaksFromYaw(times, yaws, 5, AlphaDefinition.Smoothed);
+            // 加速・減速の途中では、どちらの求め方でもちょうど α = 300 になる（切り替わりの前後は平均で小さくなるだけ）
+            Assert.AreEqual(300f, peaks.Acceleration, 1f);
+            Assert.AreEqual(300f, peaks.Deceleration, 1f);
+            Assert.AreEqual(300f, smooth.Acceleration, 1f);
+            Assert.AreEqual(300f, smooth.Deceleration, 1f);
+        }
+
+        /// <summary>一定の加速と減速をする頭の向き r の列（α = 300°/秒²、90Hz）</summary>
+        private static void ConstantAccelerationYaw(List<double> times, List<float> yaws)
+        {
+            const double dt = 1.0 / 90.0, a = 300.0;
             for (int n = 0; n <= 180; n++)
             {
                 double t = n * dt, r;
@@ -232,28 +245,54 @@ namespace DynamicHighlights.Tests
                 times.Add(t);
                 yaws.Add((float)r);
             }
-            AlphaPeaks peaks = HeadMotionMeasurement.PeaksFromYaw(times, yaws, 5);
-            // 加速・減速の途中では、ちょうど α = 300 になる（切り替わりの前後は平均で小さくなるだけ）
-            Assert.AreEqual(300f, peaks.Acceleration, 1f);
-            Assert.AreEqual(300f, peaks.Deceleration, 1f);
         }
 
         [Test]
-        public void 角加速度はNフレーム離れたωの差()
+        public void 角加速度は離れたフレームのωの差()
         {
-            var estimator = new AngularAccelerationEstimator(5);
+            // なめらかにした α：5フレーム離れた差
+            var smooth = AngularAccelerationEstimator.Create(AlphaDefinition.Smoothed, 5);
             for (int n = 0; n < 5; n++)
             {
-                estimator.AddSample(n * 0.01, 10f + 2f * n); // ω が 1 フレーム（0.01 秒）に 2 ずつ増える → α = 200
-                Assert.IsFalse(estimator.HasValue);         // N + 1 個たまるまでは出ない
+                smooth.AddSample(n * 0.01, 10f + 2f * n); // ω が 1 フレーム（0.01 秒）に 2 ずつ増える → α = 200
+                Assert.IsFalse(smooth.HasValue);          // 6 個たまるまでは出ない
             }
-            estimator.AddSample(0.05, 20f);
-            Assert.IsTrue(estimator.HasValue);
-            Assert.AreEqual(200f, estimator.Alpha, 1e-2f);
+            smooth.AddSample(0.05, 20f);
+            Assert.IsTrue(smooth.HasValue);
+            Assert.AreEqual(200f, smooth.Alpha, 1e-2f);
+
+            // 制御が受ける α：1フレームごとの差（2個で出る）
+            var perFrame = AngularAccelerationEstimator.Create(AlphaDefinition.PerFrame, 5);
+            perFrame.AddSample(0.00, 10f);
+            Assert.IsFalse(perFrame.HasValue);
+            perFrame.AddSample(0.01, 12f);
+            Assert.IsTrue(perFrame.HasValue);
+            Assert.AreEqual(200f, perFrame.Alpha, 1e-2f);
+
             // 左向き（ω が負）で速さが増える → α も負で、「加速」と判定する
             Assert.AreEqual(1, AngularAccelerationEstimator.Classify(-30f, -200f, 5f));
             Assert.AreEqual(-1, AngularAccelerationEstimator.Classify(-30f, 200f, 5f));
             Assert.AreEqual(0, AngularAccelerationEstimator.Classify(2f, 200f, 5f)); // ほぼ止まっている
+        }
+
+        [Test]
+        public void 短く鋭い変化はなめらかにしたαでは小さく出る()
+        {
+            // ω̄ が1フレームだけで 30 増える（0.01 秒）：制御が受ける α は 3000、なめらかにした α は 1/5 の 600
+            var perFrame = new AlphaPeaks();
+            var smoothPeaks = new AlphaPeaks();
+            var a1 = AngularAccelerationEstimator.Create(AlphaDefinition.PerFrame, 5);
+            var a5 = AngularAccelerationEstimator.Create(AlphaDefinition.Smoothed, 5);
+            for (int n = 0; n < 15; n++)
+            {
+                float omega = n < 8 ? 10f : 40f;
+                a1.AddSample(n * 0.01, omega);
+                a5.AddSample(n * 0.01, omega);
+                if (a1.HasValue) perFrame.Add(omega, a1.Alpha, 5f);
+                if (a5.HasValue) smoothPeaks.Add(omega, a5.Alpha, 5f);
+            }
+            Assert.AreEqual(3000f, perFrame.Acceleration, 1f);
+            Assert.AreEqual(600f, smoothPeaks.Acceleration, 1f);
         }
 
         [Test]
@@ -283,15 +322,43 @@ namespace DynamicHighlights.Tests
             try
             {
                 System.IO.File.WriteAllText(path,
-                    "frame,trial_time_s,r_deg,omega_deg_per_s,alpha_deg_per_s2\n" +
-                    "0,0.0000,0.000,0.000,\n" +        // α がまだ無い行は飛ばす
-                    "1,0.0111,0.100,20.000,350.0\n" +
-                    "2,0.0222,0.300,40.000,500.0\n" +
-                    "3,0.0333,0.600,30.000,-800.0\n" +
-                    "4,0.0444,0.700,3.000,-900.0\n");  // ほぼ止まっている行は数えない
+                    "frame,trial_time_s,r_deg,omega_deg_per_s,alpha_deg_per_s2,alpha_smooth_deg_per_s2\n" +
+                    "0,0.0000,0.000,0.000,,\n" +                // α がまだ無い行は飛ばす
+                    "1,0.0111,0.100,20.000,350.0,\n" +
+                    "2,0.0222,0.300,40.000,500.0,300.0\n" +
+                    "3,0.0333,0.600,30.000,-800.0,-450.0\n" +
+                    "4,0.0444,0.700,3.000,-900.0,-900.0\n");    // ほぼ止まっている行は数えない
                 AlphaPeaks peaks = HeadMotionMeasurement.ReadPeaks(path);
                 Assert.AreEqual(500f, peaks.Acceleration, 1e-3f);
                 Assert.AreEqual(800f, peaks.Deceleration, 1e-3f);
+                AlphaPeaks smooth = HeadMotionMeasurement.ReadPeaks(path, AlphaDefinition.Smoothed);
+                Assert.AreEqual(300f, smooth.Acceleration, 1e-3f);
+                Assert.AreEqual(450f, smooth.Deceleration, 1e-3f);
+            }
+            finally
+            {
+                System.IO.File.Delete(path);
+            }
+        }
+
+        [Test]
+        public void 古い形式のログはrから計算し直す()
+        {
+            // なめらかにした α の列が無い古いログ：alpha_deg_per_s2 の意味が違うので使わず、r から求め直す
+            var times = new List<double>();
+            var yaws = new List<float>();
+            ConstantAccelerationYaw(times, yaws);
+            var text = new System.Text.StringBuilder("frame,trial_time_s,r_deg,omega_deg_per_s,alpha_deg_per_s2\n");
+            for (int i = 0; i < times.Count; i++)
+                text.AppendLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "{0},{1:F6},{2:F4},0,9999", i, times[i], yaws[i]));
+            string path = System.IO.Path.GetTempFileName();
+            try
+            {
+                System.IO.File.WriteAllText(path, text.ToString());
+                AlphaPeaks peaks = HeadMotionMeasurement.ReadPeaks(path);
+                Assert.AreEqual(300f, peaks.Acceleration, 2f);
+                Assert.AreEqual(300f, peaks.Deceleration, 2f);
             }
             finally
             {

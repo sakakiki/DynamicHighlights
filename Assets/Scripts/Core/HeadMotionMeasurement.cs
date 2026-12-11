@@ -11,13 +11,18 @@
 //   ・HeadMotionMeasurement         … 記録したフレームログ（1回の計測 = 1ファイル）からピークを読み、
 //                                      全部の記録のピークの最小・中央値・最大をまとめる
 //
-// 【α の求め方】
-//   ① 角速度 ω̄ は、本番と同じ AngularVelocityEstimator（直近 N フレームの平均）の値を使います。
-//   ② 角加速度は、N フレーム離れた ω̄ の差を時間で割ります：
+// 【α の求め方（2種類を記録する）】
+//   角速度 ω̄ は、本番と同じ AngularVelocityEstimator（直近 N フレームの平均）の値を使います。
+//   ① 制御が受ける α（主に使う値。AlphaDefinition.PerFrame）
+//        α_n = (ω̄_n − ω̄_{n−1}) / (t_n − t_{n−1})
+//      制御は ω̄ から s を決めるので、反転の式の −kα の α は「ω̄ が1フレームでどれだけ変わったか」です。
+//      これは、1フレームごとの α の直近 N フレームの平均と同じです。
+//   ② なめらかにした α（比べるための値。AlphaDefinition.Smoothed）
 //        α_n = (ω̄_n − ω̄_{n−N}) / (t_n − t_{n−N})
-//      隣のフレームどうしの差にしないのは、HMD の小さな揺れで値が大きく振れるのを抑えるためです。
-//   ③ 速さが増えているとき（α と ω̄ が同じ符号）を「加速」、減っているときを「減速」と呼びます。
-//      頭がほぼ止まっているとき（|ω̄| < MinOmega）は揺れだけなので、どちらにも数えません。
+//      ① をさらに N フレーム平均したものと同じです。HMD の小さな揺れは消えますが、短く鋭いピークは小さく出ます。
+//   どちらも、一定の α の動きなら同じ値になります。2つを並べて記録し、揺れの影響を見比べられるようにしています。
+//   速さが増えているとき（α と ω̄ が同じ符号）を「加速」、減っているときを「減速」と呼びます。
+//   頭がほぼ止まっているとき（|ω̄| < MinOmega）は揺れだけなので、どちらにも数えません。
 //
 // 【なぜピークを使うか】
 //   全フレームの α の平均や中央値は、回している途中の「ほぼ一定の速さ」のフレームに引っ張られ、
@@ -37,31 +42,47 @@ using System.IO;
 
 namespace DynamicHighlights.Core
 {
+    /// <summary>α の求め方の種類です。</summary>
+    public enum AlphaDefinition
+    {
+        /// <summary>制御が受ける α：ω̄ の1フレームごとの差（主に使う値）</summary>
+        PerFrame,
+        /// <summary>なめらかにした α：N フレーム離れた ω̄ の差（比べるための値）</summary>
+        Smoothed,
+    }
+
     /// <summary>
     /// 5フレーム平均の角速度 ω̄ の列から、いまの角加速度 α を求めます。
     /// <para>使い方：毎フレーム AddSample(時刻, ω̄) を呼び、HasValue が true なら Alpha を読む。</para>
+    /// <para>lag フレーム離れた ω̄ の差を時間で割ります（lag = 1 なら制御が受ける α、lag = N ならなめらかにした α）。</para>
     /// </summary>
     public class AngularAccelerationEstimator
     {
         private readonly double[] _times;
         private readonly float[] _omegas;
-        private int _count;   // これまでに入れた数（N + 1 個たまるまでは α が出ない）
+        private int _count;   // これまでに入れた数（lag + 1 個たまるまでは α が出ない）
         private int _next;    // 次に書き込む場所（リングバッファ）
 
-        /// <summary>何フレーム離れた ω̄ の差をとるか（N）</summary>
-        public int FrameCount { get; }
+        /// <summary>何フレーム離れた ω̄ の差をとるか</summary>
+        public int Lag { get; }
 
-        /// <summary>α が求まっているか（N + 1 フレーム分たまったら true）</summary>
+        /// <summary>α が求まっているか（lag + 1 フレーム分たまったら true）</summary>
         public bool HasValue { get; private set; }
 
         /// <summary>いまの角加速度 α [度/秒²]（符号付き。右向きに速くなると正）</summary>
         public float Alpha { get; private set; }
 
-        public AngularAccelerationEstimator(int frameCount)
+        public AngularAccelerationEstimator(int lag)
         {
-            FrameCount = Math.Max(1, frameCount);
-            _times = new double[FrameCount + 1];
-            _omegas = new float[FrameCount + 1];
+            Lag = Math.Max(1, lag);
+            _times = new double[Lag + 1];
+            _omegas = new float[Lag + 1];
+        }
+
+        /// <summary>求め方の種類から作ります（frameCount は ω̄ の平均のフレーム数 N）。</summary>
+        public static AngularAccelerationEstimator Create(AlphaDefinition definition, int frameCount)
+        {
+            return new AngularAccelerationEstimator(definition == AlphaDefinition.PerFrame ? 1 : frameCount);
         }
 
         public void Reset()
@@ -80,9 +101,9 @@ namespace DynamicHighlights.Core
             int newest = _next;
             _next = (_next + 1) % _times.Length;
             if (_count < _times.Length) _count++;
-            if (_count < _times.Length) return; // まだ N フレーム前の値が無い
+            if (_count < _times.Length) return; // まだ lag フレーム前の値が無い
 
-            int oldest = _next; // 次に上書きする場所 = いちばん古い値（N フレーム前）
+            int oldest = _next; // 次に上書きする場所 = いちばん古い値（lag フレーム前）
             double dt = _times[newest] - _times[oldest];
             if (dt <= 1e-6) return;
             Alpha = (float)((_omegas[newest] - _omegas[oldest]) / dt);
@@ -135,6 +156,7 @@ namespace DynamicHighlights.Core
         public float[] DecelerationAlphas; // 減速のピークの最小・中央値・最大 [度/秒²]
         public int AccelerationPeaks;      // 加速のピークがあった計測の数
         public int DecelerationPeaks;      // 減速のピークがあった計測の数
+        public AlphaDefinition Definition; // どちらの α か（制御が受ける α / なめらかにした α）
     }
 
     /// <summary>
@@ -148,42 +170,77 @@ namespace DynamicHighlights.Core
         /// <summary>まとめる値の名前（ピークの最小・中央値・最大）</summary>
         public static readonly string[] SummaryLabels = { "最小", "中央値", "最大" };
 
+        /// <summary>フレームログの α の列の名前（制御が受ける α）</summary>
+        public const string PerFrameColumn = "alpha_deg_per_s2";
+
+        /// <summary>フレームログの α の列の名前（なめらかにした α）</summary>
+        public const string SmoothedColumn = "alpha_smooth_deg_per_s2";
+
         /// <summary>
         /// フレームログ（CSV）を1つ読み、その中の加速・減速のピークを返します。
-        /// 列は見出しの名前（omega_deg_per_s と alpha_deg_per_s2）で探します。α が空欄の行（まだ求まっていない）は飛ばします。
+        /// <para>
+        /// α の列（制御が受ける α は alpha_deg_per_s2、なめらかにした α は alpha_smooth_deg_per_s2）があれば、その値を使います。
+        /// α が空欄の行（まだ求まっていない）は飛ばします。
+        /// 列が無い古いログ（2026-12-11 の最初の版は、alpha_deg_per_s2 に「なめらかにした α」を書いていた）は、
+        /// 頭の向き r の列から同じ計算をし直します（なめらかにした α の列があるかどうかで見分ける）。
+        /// </para>
         /// </summary>
-        public static AlphaPeaks ReadPeaks(string path, float minOmega = DefaultMinOmega)
+        public static AlphaPeaks ReadPeaks(string path, AlphaDefinition definition = AlphaDefinition.PerFrame,
+                                           int frameCount = 5, float minOmega = DefaultMinOmega)
         {
-            var peaks = new AlphaPeaks();
             string[] lines = File.ReadAllLines(path);
-            if (lines.Length == 0) return peaks;
-            string[] header = lines[0].Trim('﻿').Split(',');
+            if (lines.Length == 0) return new AlphaPeaks();
+            string[] header = lines[0].Trim('\uFEFF').Split(',');
             int omegaColumn = Array.IndexOf(header, "omega_deg_per_s");
-            int alphaColumn = Array.IndexOf(header, "alpha_deg_per_s2");
-            if (omegaColumn < 0 || alphaColumn < 0) return peaks;
+            // 新しいログには、なめらかにした α の列もある。それが無いログでは alpha_deg_per_s2 の意味が違うので使わない
+            bool newFormat = Array.IndexOf(header, SmoothedColumn) >= 0;
+            int alphaColumn = newFormat ? Array.IndexOf(header, definition == AlphaDefinition.PerFrame ? PerFrameColumn : SmoothedColumn) : -1;
 
+            if (omegaColumn >= 0 && alphaColumn >= 0)
+            {
+                var peaks = new AlphaPeaks();
+                for (int i = 1; i < lines.Length; i++)
+                {
+                    string[] cells = lines[i].Split(',');
+                    if (cells.Length <= Math.Max(omegaColumn, alphaColumn)) continue;
+                    if (!float.TryParse(cells[omegaColumn], NumberStyles.Float, CultureInfo.InvariantCulture, out float omega)) continue;
+                    if (!float.TryParse(cells[alphaColumn], NumberStyles.Float, CultureInfo.InvariantCulture, out float alpha)) continue;
+                    peaks.Add(omega, alpha, minOmega);
+                }
+                return peaks;
+            }
+
+            // α の列が使えない → 時刻と r から計算し直す
+            int timeColumn = Array.IndexOf(header, "trial_time_s");
+            int yawColumn = Array.IndexOf(header, "r_deg");
+            if (timeColumn < 0 || yawColumn < 0) return new AlphaPeaks();
+            var times = new List<double>();
+            var yaws = new List<float>();
             for (int i = 1; i < lines.Length; i++)
             {
                 string[] cells = lines[i].Split(',');
-                if (cells.Length <= Math.Max(omegaColumn, alphaColumn)) continue;
-                if (!float.TryParse(cells[omegaColumn], NumberStyles.Float, CultureInfo.InvariantCulture, out float omega)) continue;
-                if (!float.TryParse(cells[alphaColumn], NumberStyles.Float, CultureInfo.InvariantCulture, out float alpha)) continue;
-                peaks.Add(omega, alpha, minOmega);
+                if (cells.Length <= Math.Max(timeColumn, yawColumn)) continue;
+                if (!double.TryParse(cells[timeColumn], NumberStyles.Float, CultureInfo.InvariantCulture, out double t)) continue;
+                if (!float.TryParse(cells[yawColumn], NumberStyles.Float, CultureInfo.InvariantCulture, out float r)) continue;
+                times.Add(t);
+                yaws.Add(r);
             }
-            return peaks;
+            return PeaksFromYaw(times, yaws, frameCount, definition, minOmega);
         }
 
         /// <summary>
-        /// 頭の向き r の列から、本番と同じ計算（5フレーム平均の ω̄ → α）でピークを求めます（テストや確認用）。
+        /// 頭の向き r の列から、本番と同じ計算（5フレーム平均の ω̄ → α）でピークを求めます。
         /// </summary>
-        public static AlphaPeaks PeaksFromYaw(IList<double> times, IList<float> yaws, int frameCount, float minOmega = DefaultMinOmega)
+        public static AlphaPeaks PeaksFromYaw(IList<double> times, IList<float> yaws, int frameCount,
+                                              AlphaDefinition definition = AlphaDefinition.PerFrame, float minOmega = DefaultMinOmega)
         {
             var velocity = new AngularVelocityEstimator(frameCount);
-            var acceleration = new AngularAccelerationEstimator(frameCount);
+            AngularAccelerationEstimator acceleration = AngularAccelerationEstimator.Create(definition, frameCount);
             var peaks = new AlphaPeaks();
             for (int i = 0; i < times.Count; i++)
             {
                 velocity.AddSample(times[i], yaws[i]);
+                if (i < frameCount) continue; // ω̄ がそろうまで（最初の N フレーム）は使わない
                 acceleration.AddSample(times[i], velocity.Omega);
                 if (acceleration.HasValue) peaks.Add(velocity.Omega, acceleration.Alpha, minOmega);
             }
@@ -208,11 +265,14 @@ namespace DynamicHighlights.Core
         /// 複数のフレームログ（1つ = 1回の計測）からピークを読み、まとめます。
         /// 加速・減速のどちらかのピークが1つも無ければ null を返します。
         /// </summary>
-        public static MeasuredHeadMotion Measure(IEnumerable<string> paths, float minOmega = DefaultMinOmega)
+        public static MeasuredHeadMotion Measure(IEnumerable<string> paths, AlphaDefinition definition = AlphaDefinition.PerFrame,
+                                                 int frameCount = 5, float minOmega = DefaultMinOmega)
         {
             var list = new List<AlphaPeaks>();
-            foreach (string path in paths) list.Add(ReadPeaks(path, minOmega));
-            return Summarize(list, minOmega);
+            foreach (string path in paths) list.Add(ReadPeaks(path, definition, frameCount, minOmega));
+            MeasuredHeadMotion result = Summarize(list, minOmega);
+            if (result != null) result.Definition = definition;
+            return result;
         }
 
         /// <summary>

@@ -12,7 +12,7 @@
 //   時刻ステップ Δt は 1/90 秒（90Hz）、助走は N + 1 フレーム（6 フレーム）です（Core/ReversalSampling.cs の SamplingSettings）。
 //   加速・減速の角加速度 α は実測で決めます。頭の動きの計測モードで記録したフレームログ
 //   （ExperimentData/HeadMotion/*_frames.csv。1回の計測 = 1ファイル）があれば、
-//   Core/HeadMotionMeasurement.cs で計測ごとの加速・減速のピークを求め、その最小・中央値・最大を使います。
+//   Core/HeadMotionMeasurement.cs で計測ごとの加速・減速のピーク（制御が受ける α ＝ ω̄ の1フレームごとの差）を求め、その最小・中央値・最大を使います。
 //   ログが無いときは仮の値を使い、レポートに「仮の値（実測前）」と表示します。
 //
 // 【他のファイルとの関係】
@@ -69,7 +69,7 @@ namespace DynamicHighlights.EditorTools
             string[] logs = Directory.Exists(dataFolder)
                 ? Directory.GetFiles(dataFolder, "*_frames.csv")
                 : new string[0];
-            MeasuredHeadMotion measured = HeadMotionMeasurement.Measure(logs);
+            MeasuredHeadMotion measured = HeadMotionMeasurement.Measure(logs, AlphaDefinition.PerFrame, settings.FrameCount);
             if (measured != null) settings.UseMeasurement(measured);
             else Debug.LogWarning("[ReversalSampling] ExperimentData/HeadMotion/ に使えるフレームログが無いので（頭の動きの計測モードで記録してください）、α は仮の値です（結論には使わないでください）。");
 

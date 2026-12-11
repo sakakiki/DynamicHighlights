@@ -230,7 +230,7 @@ namespace DynamicHighlights
             _writer.WriteLine(string.Format(Invariant, "{0},{1:F4},{2:F3},{3:F3},{4},{5},{6:F5},{7:F5},{8},{9},{10},{11},{12},{13},{14},{15},{16:F5},{17:F3},{18}",
                 _frame, _current.Duration, flow.controller.RealYaw, omega, alpha, smooth,
                 Time.realtimeSinceStartupAsDouble, Time.unscaledDeltaTime, Cell(flow.controller.headPose != null ? flow.controller.headPose.HmdLastUpdateTime : null, "F5"),
-                Cell(_xr.RefreshRate, "F1"), Cell(_xr.DroppedFrames), Cell(_xr.FramePresentCount),
+                Cell(_xr.RefreshRate, "F4"), Cell(_xr.DroppedFrames), Cell(_xr.FramePresentCount),
                 Cell(_xr.AppGpuTime, "G5"), Cell(_xr.CompositorGpuTime, "G5"), Cell(_xr.MotionToPhoton, "G5"),
                 flow.controller.UsesDisplayTime ? "display" : "unity", flow.controller.OmegaTime, flow.controller.OmegaUnityTime,
                 _unityAlpha.HasValue ? _unityAlpha.Alpha.ToString("F1", Invariant) : ""));

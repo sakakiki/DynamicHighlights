@@ -160,7 +160,7 @@ namespace DynamicHighlights
                 controller.UsesDisplayTime ? "display" : "unity",
                 controller.OmegaTime,
                 controller.OmegaUnityTime,
-                XRFrameStats.TryGetRefreshRate(out float refresh) ? refresh.ToString("F1", Invariant) : ""));
+                XRFrameStats.TryGetRefreshRate(out float refresh) ? refresh.ToString("F4", Invariant) : ""));
         }
 
         /// <summary>

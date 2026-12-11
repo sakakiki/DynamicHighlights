@@ -46,6 +46,16 @@ namespace DynamicHighlights.Tests
         }
 
         [Test]
+        public void 小数1桁に丸めたrefresh_hzは丸める前の値で確かめる()
+        {
+            // 72 ÷ 7 = 10.2857… は以前のログで 10.3 と書かれていた。進むはずの時間は 7/72 秒
+            Assert.AreEqual(7.0 / 72.0, OmegaTimingCheck.ExpectedStep(10.3, 72.0), 1e-9);
+            Assert.AreEqual(3.0 / 72.0, OmegaTimingCheck.ExpectedStep(24.0, 72.0), 1e-9);
+            Assert.AreEqual(1.0 / 72.0, OmegaTimingCheck.ExpectedStep(72.0, 72.0), 1e-9);
+            Assert.AreEqual(1.0 / 50.0, OmegaTimingCheck.ExpectedStep(50.0, 72.0), 1e-9); // 72 ÷ 整数 でなければそのまま
+        }
+
+        [Test]
         public void 遅れたフレームがあっても表示時刻ならωは跳ねない()
         {
             string path = WriteSimulatedLog();

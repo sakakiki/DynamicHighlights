@@ -137,7 +137,7 @@ namespace DynamicHighlights.Core
             for (int i = 1; i < n; i++)
             {
                 if (!isDisplay[i] || !isDisplay[i - 1] || double.IsNaN(refresh[i]) || refresh[i] <= 1) continue;
-                double expected = 1.0 / refresh[i];
+                double expected = ExpectedStep(refresh[i], nominal);
                 result.ClockStepError = Math.Max(result.ClockStepError, Math.Abs(display[i] - display[i - 1] - expected));
             }
 
@@ -180,6 +180,21 @@ namespace DynamicHighlights.Core
             double reference = hasReal ? real[n - 1] - real[0] : unity[n - 1] - unity[0];
             result.ClockDrift = (display[n - 1] - display[0]) - reference;
             return result;
+        }
+
+        /// <summary>
+        /// refresh_hz から、1フレームで表示時刻が進むはずの時間 [秒] を返します。
+        /// 以前のログは refresh_hz を小数1桁で書いていた（72 ÷ 7 = 10.2857… が 10.3 になる）ので、
+        /// 「いちばん多い値 ÷ 整数」に近ければ、その丸める前の値を使います。
+        /// </summary>
+        public static double ExpectedStep(double refresh, double nominal)
+        {
+            if (nominal > 0)
+            {
+                double k = Math.Round(nominal / refresh);
+                if (k >= 1 && Math.Abs(nominal / k - refresh) < 0.06) return k / nominal;
+            }
+            return 1.0 / refresh;
         }
 
         private static double Num(string text) =>

@@ -319,6 +319,35 @@ namespace DynamicHighlights.Core
         }
 
         /// <summary>
+        /// 1フレーム分の計算（角速度 → 傾き → 幅 → 視界の向き）。GazeDirectionController.Step と同じ順番です。
+        /// 機械的なサンプリング（Simulate）と、実測の頭の動きの再生（ReplaySampling）の両方がこれを使います。
+        /// </summary>
+        public static SamplingFrame ComputeFrame(SamplingSettings settings, SamplingCondition condition,
+            AngularVelocityEstimator estimator, double time, float r, float phi)
+        {
+            // ① 角速度（直近 N フレームの単純平均）
+            estimator.AddSample(time, r);
+            float omega = estimator.Omega;
+
+            // ② 傾き ③ 幅
+            float s, width;
+            if (condition.Dynamic)
+            {
+                s = HighlightMapping.SlopeFromOmega(omega, settings.StandardOmega, settings.ReferenceSlope, condition.Influence);
+                width = HighlightMapping.EffectiveWidth(condition.Width, settings.Width, settings.ReferenceSlope, s);
+            }
+            else
+            {
+                s = settings.ReferenceSlope;
+                width = settings.Width;
+            }
+
+            // ④ 視界の向き
+            float v = HighlightMapping.MapAbsolute(r, phi, width, s, settings.BezierLength);
+            return new SamplingFrame { Time = time, R = r, Omega = omega, S = s, V = v };
+        }
+
+        /// <summary>
         /// 仮想の頭の動きを、本番と同じ計算に通して、フレームごとの記録を返します。
         /// <para>
         /// 時刻は助走の始まりを 0 として、0, Δt, 2Δt, … と進めます。
@@ -341,38 +370,13 @@ namespace DynamicHighlights.Core
                 double tau = t - settings.LeadIn; // 領域に入った時刻を 0 とした時刻
                 float r = motion.PositionAt(tau);
 
-                // ① 角速度（直近 N フレームの単純平均）
-                estimator.AddSample(t, r);
-                float omega = estimator.Omega;
-
-                // ② 傾き ③ 幅 ④ 視界の向き
-                float s, width;
-                if (condition.Dynamic)
-                {
-                    s = HighlightMapping.SlopeFromOmega(omega, settings.StandardOmega, settings.ReferenceSlope, condition.Influence);
-                    width = HighlightMapping.EffectiveWidth(condition.Width, settings.Width, settings.ReferenceSlope, s);
-                }
-                else
-                {
-                    s = settings.ReferenceSlope;
-                    width = settings.Width;
-                }
-                float v = HighlightMapping.MapAbsolute(r, settings.Phi, width, s, settings.BezierLength);
-
-                var frame = new SamplingFrame
-                {
-                    Time = t,
-                    R = r,
-                    Omega = omega,
-                    S = s,
-                    V = v,
-                    // 領域に入った後のフレームだけ数える（入った瞬間のフレームの変化は助走の続きなので数えない）
-                    Evaluated = tau > 1e-9,
-                };
+                SamplingFrame frame = ComputeFrame(settings, condition, estimator, t, r, settings.Phi);
+                // 領域に入った後のフレームだけ数える（入った瞬間のフレームの変化は助走の続きなので数えない）
+                frame.Evaluated = tau > 1e-9;
                 if (n > 0)
                 {
                     frame.DeltaR = r - frames[n - 1].R;
-                    frame.DeltaV = v - frames[n - 1].V;
+                    frame.DeltaV = frame.V - frames[n - 1].V;
                 }
                 frames.Add(frame);
             }
@@ -380,7 +384,7 @@ namespace DynamicHighlights.Core
         }
 
         /// <summary>
-        /// 3つの領域（見どころの手前・見どころ・見どころの奥）を返します。
+        /// 領域（見どころの手前・見どころ内の手前／奥・見どころ・見どころの奥）を返します。
         /// <para>
         /// どの傾き s（s₀〜1）でも、またどちらの幅の固定でも、区間が入れ替わらない範囲にしています。
         /// φ = 45、w = 20、s₀ = 0.55 のとき、見どころの区間は s によって 35〜55°（s = 1）から

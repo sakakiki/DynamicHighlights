@@ -86,7 +86,8 @@ namespace DynamicHighlights.Core
         /// 計算して、folder に summary.csv・frames.csv・report.html を書き出します。
         /// </summary>
         /// <returns>計算の結果（テストや確認用）</returns>
-        public static List<SamplingRun> Write(string folder, SamplingSettings settings, IList<float> influences)
+        public static List<SamplingRun> Write(string folder, SamplingSettings settings, IList<float> influences,
+            IList<HeadRecording> recordings = null, bool placeholder = false)
         {
             Directory.CreateDirectory(folder);
             List<SamplingRun> runs = RunAll(settings, influences);
@@ -94,6 +95,10 @@ namespace DynamicHighlights.Core
             File.WriteAllText(Path.Combine(folder, "summary.csv"), BuildSummaryCsv(runs, settings.Phi), utf8Bom);
             File.WriteAllText(Path.Combine(folder, "frames.csv"), BuildFramesCsv(runs, settings), utf8Bom);
             File.WriteAllText(Path.Combine(folder, "report.html"), BuildHtml(runs, settings, influences), new UTF8Encoding(false));
+            // 5章（実測の頭の動きを使った模擬）のデータは別のファイル。記録が無ければ「データなし」を書く
+            File.WriteAllText(Path.Combine(folder, ReplayReport.DataFileName),
+                ReplayReport.BuildDataScript(recordings, settings, ReversalSampling.DefaultConditions(influences), placeholder),
+                new UTF8Encoding(false));
             return runs;
         }
 
@@ -330,7 +335,10 @@ namespace DynamicHighlights.Core
             }
             b.Append("]}");
 
-            return HtmlTemplate.Replace("/*DATA*/", b.ToString());
+            return HtmlTemplate
+                .Replace("/*REPLAY_HTML*/", ReplayReport.SectionHtml)
+                .Replace("/*REPLAY_JS*/", ReplayReport.SectionScript)
+                .Replace("/*DATA*/", b.ToString());
         }
 
         // -----------------------------------------------------------------
@@ -510,11 +518,13 @@ svg .rg0 { fill: var(--rg0); } svg .rg1 { fill: var(--rg1); } svg .rg2 { fill: v
   <div id='chartDR'></div>
   <div class='legend'><span class='dot' style='--c: var(--series-1)'>反転していないフレーム</span><span class='dot' style='--c: var(--critical)'>反転したフレーム</span><span class='dash' style='--c: var(--text-secondary)'>Δv = Δr（視界が頭と同じだけ動く）</span></div>
 </div>
-</main>
+
+/*REPLAY_HTML*/</main>
 <div id='tip' class='tip' hidden></div>
 <script>
 const DATA = /*DATA*/;
 </script>
+<script src='replay_data.js'></script>
 <script>
 (function () {
   const NS = 'http://www.w3.org/2000/svg';
@@ -1075,7 +1085,7 @@ const DATA = /*DATA*/;
     f5.svg.addEventListener('pointerleave', hideTip);
   }
 
-  buildHeatToggle();
+/*REPLAY_JS*/  buildHeatToggle();
   buildHeat();
   buildAllLegend();
   buildAll();
@@ -1086,8 +1096,9 @@ const DATA = /*DATA*/;
   Object.assign(state, { c: first.c, g: first.g, m: first.m, d: first.d });
   syncControls();
   render();
+  buildReplay();
   let timer = 0;
-  window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => { buildAll(); render(); }, 150); });
+  window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => { buildAll(); render(); if (RP) buildReplay(); }, 150); });
 })();
 </script>
 </body>

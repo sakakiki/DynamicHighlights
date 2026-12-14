@@ -19,6 +19,7 @@
 //   このファイルは、それを Unity のメニューから呼ぶだけです。
 // =====================================================================
 
+using System.Collections.Generic;
 using System.IO;
 using DynamicHighlights.Core;
 using UnityEditor;
@@ -73,7 +74,22 @@ namespace DynamicHighlights.EditorTools
 
             // ④ 計算して書き出す
             string folder = Path.Combine(projectFolder, "Docs", "反転の機械的サンプリング");
-            var runs = ReversalSamplingReport.Write(folder, settings, config.experimentInfluences);
+            // 5章：実際の頭の動き（制御なしの鑑賞のログ。無ければ頭の動きの計測のログを仮の入力にする）
+            var angles = new ReplayAngles
+            {
+                Highlight = Mathf.Abs(config.highlightDirection),
+                Before = Mathf.Abs(config.beforePatternHighlightAngle),
+                Beyond = Mathf.Abs(config.beyondPatternHighlightAngle),
+            };
+            var recordings = new List<HeadRecording>();
+            string[] viewingLogs = ReplaySampling.SelectInputFiles(Path.Combine(projectFolder, "ExperimentData"), out bool placeholder);
+            foreach (string path in viewingLogs)
+            {
+                HeadRecording recording = ReplaySampling.Read(path, angles);
+                if (recording != null) recordings.Add(recording);
+            }
+
+            var runs = ReversalSamplingReport.Write(folder, settings, config.experimentInfluences, recordings, placeholder);
 
             int reversedRuns = runs.FindAll(r => r.Stats.Reversed > 0).Count;
             Debug.Log($"[ReversalSampling] {runs.Count} 回計算し、反転があったのは {reversedRuns} 回でした。出力先：{folder}");

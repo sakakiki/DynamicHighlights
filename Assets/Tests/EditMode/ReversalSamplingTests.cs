@@ -178,7 +178,7 @@ namespace DynamicHighlights.Tests
             var settings = new SamplingSettings();
             List<SamplingRun> runs = ReversalSamplingReport.RunAll(settings, new[] { 0.01f, 0.02f, 0.04f });
             // 条件 7 × 領域 3 × 向き 2 × 動き 11
-            Assert.AreEqual(7 * 3 * 2 * 15, runs.Count);
+            Assert.AreEqual(7 * 5 * 2 * 15, runs.Count);
         }
         [Test]
         public void αを指定した減速は領域の端で止まり速さはルート2αD()
@@ -205,6 +205,25 @@ namespace DynamicHighlights.Tests
             Assert.AreEqual(300f, motions[first + 1].Alpha, 1e-2f);
             Assert.AreEqual(MotionKind.Decelerate, motions[first + 2].Kind);
             Assert.AreEqual(150f, motions[first + 2].Alpha, 1e-2f);
+        }
+
+        [Test]
+        public void 見どころの中でも中心を過ぎて回し始めるか手前で止めると反転する()
+        {
+            var settings = new SamplingSettings();
+            SamplingCondition condition = SamplingCondition.DynamicControl(0.02f, WidthReference.Virtual);
+            var before = new SamplingRegion("中心の手前", 35f, 40f); // 見どころ（35〜55°）の中で、中心 45° より手前
+            var after = new SamplingRegion("中心の奥", 50f, 55f);
+            int Reversed(MotionKind kind, SamplingRegion region)
+            {
+                SamplingMotion motion = SamplingMotion.FromAlpha(kind, 500f, region, TurnDirection.Right);
+                return ReversalSampling.CountReversals(ReversalSampling.Simulate(settings, condition, motion)).Reversed;
+            }
+
+            Assert.Greater(Reversed(MotionKind.Accelerate, after), 0);  // 中心から遠ざかる向きに回し始める
+            Assert.Greater(Reversed(MotionKind.Decelerate, before), 0); // 中心へ向かう途中で止める
+            Assert.AreEqual(0, Reversed(MotionKind.Accelerate, before));
+            Assert.AreEqual(0, Reversed(MotionKind.Decelerate, after));
         }
 
         [Test]

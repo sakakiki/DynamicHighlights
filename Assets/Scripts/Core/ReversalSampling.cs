@@ -393,7 +393,10 @@ namespace DynamicHighlights.Core
             return new[]
             {
                 new SamplingRegion("見どころの手前", phi - 40f, phi - 20f),
+                // 見どころの中で、中心 φ より手前だけ／奥だけを動く（中心をまたがないので、回し始め・回し終わりの反転が見える）
+                new SamplingRegion("見どころ内・中心の手前", phi - 10f, phi - 5f),
                 new SamplingRegion("見どころ", phi - 8f, phi + 8f),
+                new SamplingRegion("見どころ内・中心の奥", phi + 5f, phi + 10f),
                 new SamplingRegion("見どころの奥", phi + 20f, phi + 40f),
             };
         }

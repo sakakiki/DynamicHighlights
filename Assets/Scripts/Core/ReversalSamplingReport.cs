@@ -91,7 +91,7 @@ namespace DynamicHighlights.Core
             Directory.CreateDirectory(folder);
             List<SamplingRun> runs = RunAll(settings, influences);
             var utf8Bom = new UTF8Encoding(true); // Excel で文字化けしないように BOM を付ける
-            File.WriteAllText(Path.Combine(folder, "summary.csv"), BuildSummaryCsv(runs), utf8Bom);
+            File.WriteAllText(Path.Combine(folder, "summary.csv"), BuildSummaryCsv(runs, settings.Phi), utf8Bom);
             File.WriteAllText(Path.Combine(folder, "frames.csv"), BuildFramesCsv(runs, settings), utf8Bom);
             File.WriteAllText(Path.Combine(folder, "report.html"), BuildHtml(runs, settings, influences), new UTF8Encoding(false));
             return runs;
@@ -102,7 +102,7 @@ namespace DynamicHighlights.Core
         // =================================================================
 
         /// <summary>
-        /// 導出した式から予想される「反転が起こりうるか」を返します（領域は DefaultRegions の順）。
+        /// 導出した式から予想される「反転が起こりうるか」を返します（領域が φ の手前・奥・またぐ、のどれかで決まります）。
         /// <para>
         /// 視界の角速度は ω_v = (区間の傾き)·ω_r + (s の変化による項) で、s の変化による項は k·α に比例します。
         /// 右向き（ω_r &gt; 0）では s の変化による項が負のときに反転しうるので、
@@ -111,12 +111,12 @@ namespace DynamicHighlights.Core
         /// 定速（α = 0）では起こりません。
         /// </para>
         /// </summary>
-        public static bool PredictsReversal(int regionIndex, MotionKind kind, TurnDirection direction)
+        public static bool PredictsReversal(SamplingRegion region, float phi, MotionKind kind, TurnDirection direction)
         {
             if (kind == MotionKind.Constant) return false;
-            if (regionIndex == 1) return true; // 見どころ：φ の手前側と奥側で符号が変わるので、加速でも減速でも起こりうる
+            if (region.Start < phi && region.End > phi) return true; // φ をまたぐ領域：手前側と奥側で符号が変わるので、加速でも減速でも起こりうる
             bool accelerate = kind == MotionKind.Accelerate;
-            bool near = regionIndex == 0;
+            bool near = region.End <= phi; // 領域全体が φ より手前にある
             if (direction == TurnDirection.Right) return near ? !accelerate : accelerate;
             return near ? accelerate : !accelerate;
         }
@@ -143,7 +143,7 @@ namespace DynamicHighlights.Core
         private static string F(double value, string format) => value.ToString(format, Inv);
 
         /// <summary>summary.csv の中身を作ります（1回の計算が1行）。</summary>
-        public static string BuildSummaryCsv(List<SamplingRun> runs)
+        public static string BuildSummaryCsv(List<SamplingRun> runs, float phi)
         {
             var b = new StringBuilder();
             b.AppendLine("condition,width_reference,influence_k,region,region_start_deg,region_end_deg,direction,motion,speed_deg_per_s,alpha_deg_per_s2,duration_s,prediction,evaluated_frames,reversed_frames,backward_dv_sum_deg,backward_dv_max_deg,longest_run_frames");
@@ -161,7 +161,7 @@ namespace DynamicHighlights.Core
                  .Append(F(m.Speed, "0.##")).Append(',')
                  .Append(F(m.Alpha, "0.##")).Append(',')
                  .Append(F(m.Duration, "0.####")).Append(',')
-                 .Append(PredictsReversal(run.RegionIndex, m.Kind, m.Direction) ? "起こりうる" : "起きない").Append(',')
+                 .Append(PredictsReversal(m.Region, phi, m.Kind, m.Direction) ? "起こりうる" : "起きない").Append(',')
                  .Append(run.Stats.Frames).Append(',')
                  .Append(run.Stats.Reversed).Append(',')
                  .Append(F(run.Stats.BackwardSum, "0.######")).Append(',')
@@ -285,7 +285,9 @@ namespace DynamicHighlights.Core
                 if (g > 0) b.Append(',');
                 b.Append("{name:").Append(Js(regions[g].Name))
                  .Append(",start:").Append(F(regions[g].Start, "0.###"))
-                 .Append(",end:").Append(F(regions[g].End, "0.###")).Append('}');
+                 .Append(",end:").Append(F(regions[g].End, "0.###"))
+                 // 見どころ（φ ± w/2）の中に収まる領域か。v 固定と r 固定の比べの表では扱いを分ける
+                 .Append(",inside:").Append(regions[g].Start >= settings.Phi - settings.Width / 2f && regions[g].End <= settings.Phi + settings.Width / 2f ? 1 : 0).Append('}');
             }
             b.Append("],motions:[");
             for (int m = 0; m < motions.Count; m++)
@@ -311,7 +313,7 @@ namespace DynamicHighlights.Core
                  .Append(",g:").Append(run.RegionIndex)
                  .Append(",m:").Append(run.MotionIndex)
                  .Append(",d:").Append(run.Motion.Direction == TurnDirection.Right ? 0 : 1)
-                 .Append(",pred:").Append(PredictsReversal(run.RegionIndex, run.Motion.Kind, run.Motion.Direction) ? 1 : 0)
+                 .Append(",pred:").Append(PredictsReversal(run.Motion.Region, settings.Phi, run.Motion.Kind, run.Motion.Direction) ? 1 : 0)
                  .Append(",e:").Append(firstEvaluated < 0 ? run.Frames.Count : firstEvaluated)
                  .Append(",n:").Append(run.Stats.Frames)
                  .Append(",rev:").Append(run.Stats.Reversed)
@@ -449,7 +451,8 @@ svg .rg0 { fill: var(--rg0); } svg .rg1 { fill: var(--rg1); } svg .rg2 { fill: v
 <li><b>角加速度 α の決め方</b>：<span id='alphaSource'></span></li>
 <li>ω は直近5フレームの速さの平均なので、計算の最初のフレームは過去のデータが無く ω = 0 になります。そこで、領域に入る前から同じ動きを <span id='leadin'></span> 計算し、領域に入る時点で平均がそろうようにしています（助走。グラフの灰色の部分で、数えません）。グラフでは、ω がまだ計算できない最初の1フレームを省いています。</li>
 <li><b>理論での予想</b>：s の変化による項は k·α に比例するので、定速（α = 0）では反転しません。
-右向きでは、手前で減速、奥で加速、見どころの奥側で加速・手前側で減速のときに反転が起こりえます。左向きでは加速と減速が入れ替わります。
+右向きでは、中心 φ より手前で減速、φ より奥で加速のときに反転が起こりえます（φ をまたぐ「見どころ」の領域は、奥側で加速・手前側で減速）。左向きでは加速と減速が入れ替わります。
+「見どころ内・中心の手前／奥」は、見どころの中で中心から 5〜10° の所だけを動く領域です。ここで回し始め・回し終わると、中心をまたがないので反転が起こりえます。
 ただし「起こりうる」は、α が十分大きいときに限ります。</li>
 </ul>
 </div>
@@ -467,6 +470,7 @@ svg .rg0 { fill: var(--rg0); } svg .rg1 { fill: var(--rg1); } svg .rg2 { fill: v
 
 <h3>v で固定と r で固定の比べ（組ごと）</h3>
 <p class='note'>上の散布図では、v で固定と r で固定のどの点どうしが同じ動きなのか分からないので、同じ k・領域・向き・動きの組で、幅の固定だけが違う2つの計算を1行に並べました。どちらかで反転があった組だけを載せています。
+見どころの中だけを動く領域（見どころ内・中心の手前／奥）は載せていません。見どころの中では v 固定と r 固定の写像が同じ式になり、結果も同じになるためです（反転したフレームの数は一致し、大きさの差は 0.003° 以下）。
 逆向きの |Δv| の<b>平均</b>（「平均」の列）は、反転したフレーム1つあたりの値（合計 ÷ 反転したフレームの数）です。合計は反転したフレームが多いほど大きくなるので、1回の戻りの大きさは平均で比べてください。いちばん下の集計は、僅かな加減速（α = 5・10）と速い加減速（α = 500・750・1000）に分けています（値の大きさが何百倍も違い、混ぜると平均の意味がなくなるため）。「合計」の行の平均は、合計 ÷ 反転したフレームの数です。「組の平均」の行は、各列の値を組どうしで平均したものです（「平均」の列だけは、その側で反転があった組で平均）。
 <b>値が大きい（悪い）方を赤く</b>しています（差が 0.005° 以下で、大きい方の 1% 以下なら同じとみなす）。右向きと左向きは見どころをはさんで鏡写しなので、「見どころの奥・右向き」と「見どころの手前・左向き」は同じ値になります。行を押すと、v で固定の計算を下の4.に表示します。</p>
 <div class='card'><div id='cmpTable'></div></div>
@@ -837,6 +841,7 @@ const DATA = /*DATA*/;
       const ri = DATA.conditions.findIndex(c => c.dynamic && c.k === k && c.width === 'r');
       if (vi < 0 || ri < 0) return;
       DATA.regions.forEach((rg, g) => [0, 1].forEach(d => DATA.motions.forEach((mo, m) => {
+        if (rg.inside) return; // 見どころの中では v 固定と r 固定が同じ式になるので、比べない
         const v = byKey.get(key(vi, g, m, d)), r = byKey.get(key(ri, g, m, d));
         if (v && r && v.rev + r.rev > 0) rows.push({ k, g, m, d, vi, ri, v, r });
       })));

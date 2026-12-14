@@ -166,6 +166,8 @@ namespace DynamicHighlights.Tests
         [UnityTest]
         public IEnumerator 影響度候補値評価モードで採点が保存される()
         {
+            bool scoreInVr = _flow.config.candidateScoreInVr;
+            _flow.config.candidateScoreInVr = true; // VR 内で採点する設定で確かめる
             _flow.logger.outputFolderName = TestFolder;
             string folder = _flow.logger.OutputDirectory;
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
@@ -204,6 +206,38 @@ namespace DynamicHighlights.Tests
             mode.End();
             Assert.IsFalse(mode.IsActive);
             Directory.Delete(folder, true);
+            _flow.config.candidateScoreInVr = scoreInVr;
+        }
+
+        [UnityTest]
+        public IEnumerator 影響度候補値評価モードで採点しないときは順番だけが保存される()
+        {
+            bool scoreInVr = _flow.config.candidateScoreInVr;
+            _flow.config.candidateScoreInVr = false;
+            _flow.logger.outputFolderName = TestFolder;
+            string folder = _flow.logger.OutputDirectory;
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+
+            CandidateEvaluationMode mode = _flow.candidateMode;
+            _flow.participantId = "E01";
+            mode.Begin();
+            for (int i = 0; i < 12; i++) // 基準の6試行 + 最初の候補の6試行
+            {
+                mode.StartTrial();
+                yield return Wait(2);
+                mode.EndTrial();
+            }
+            Assert.AreEqual(CandidateEvaluationMode.Phase.Scoring, mode.CurrentPhase, "回答を待つ");
+            mode.ConfirmScore();
+
+            string[] lines = File.ReadAllLines(mode.ScoreFilePath);
+            Assert.AreEqual(3, lines.Length, "見出し + 基準 + 1候補");
+            Assert.AreEqual("", lines[2].Split(',')[4], "点数は空欄");
+            Assert.AreEqual("1", lines[2].Split(',')[2], "何番目かは記録される");
+
+            mode.End();
+            Directory.Delete(folder, true);
+            _flow.config.candidateScoreInVr = scoreInVr;
         }
 
         [UnityTest]

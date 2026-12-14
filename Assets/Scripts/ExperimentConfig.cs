@@ -86,12 +86,15 @@ namespace DynamicHighlights
 
         [Header("■ 影響度候補値評価モード")]
 
-        [Tooltip("評価モードで試す「角速度の影響度 k」の候補の一覧（どれも (1 − s_ref)/ω_std 以上）。\n初期値は、左の節点（制御なしになる角速度）が 0, 7.5, 11.25, 16.9, 22.5, 26, 30, 34, 37.5°/秒 になる値です（ω_std=45 のとき）。")]
-        public float[] candidateInfluences = { 0.01f, 0.012f, 0.01333f, 0.016f, 0.02f, 0.024f, 0.03f, 0.04f, 0.06f };
+        [Tooltip("評価モードで試す「角速度の影響度 k」の候補の一覧（どれも (1 − s_ref)/ω_std 以上）。\n初期値は予備実験の粗い3段階で、左の節点（制御なしになる角速度）が 0, 22.5, 33.75°/秒 になる値です（ω_std=45 のとき）。\n本実験では、予備実験で良さそうだった値の周辺を細かく調べます。")]
+        public float[] candidateInfluences = { 0.01f, 0.02f, 0.04f };
 
         [Tooltip("候補を何周評価するか。1周の中では同じ候補は2回出ません。")]
         [Range(1, 5)]
         public int candidateRounds = 2;
+
+        [Tooltip("オン：6試行のたびに、VR 内の画面で「見やすさ」を 0〜10 点で採点します。\nオフ（予備実験）：採点画面は出さず、HMD を外してアンケートに答えてもらいます（回答は Excel に記録）。")]
+        public bool candidateScoreInVr = false;
 
         [Header("■ 角速度の計算")]
 

@@ -24,15 +24,10 @@ MonoBehaviour:
   - 0.04
   candidateInfluences:
   - 0.01
-  - 0.012
-  - 0.01333
-  - 0.016
   - 0.02
-  - 0.024
-  - 0.03
   - 0.04
-  - 0.06
   candidateRounds: 2
+  candidateScoreInVr: 0
   velocityFrameCount: 5
   beforePatternHighlightAngle: 60
   beforePatternObjectAngle: 30

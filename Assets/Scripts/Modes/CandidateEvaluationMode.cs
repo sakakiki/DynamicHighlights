@@ -8,14 +8,16 @@
 // 【流れ】
 //   ① 基準 … 制御なしで6試行（3パターン × 左右1回）。「これを 5 点とします」と伝える。採点はしない。
 //   ② 候補 … 候補の k を、1周の中で重ならないようにシャッフルした順番で、動的制御で6試行ずつ。
-//   ③ 採点 … 6試行が終わるたびに、視界の中の画面で「見やすさ」を 0〜10 点で採点する。
-//              スティックの左右（キーボードは ← →）で点数を変え、トリガー（Enter / T）で決定する。
+//   ③ 回答 … 6試行が終わるたびに、HMD を外してアンケートに答える（回答は Excel に記録する）。
+//              実験者は、パネルの「何番目 / 全体」と k を書き留めて、Enter で次に進む。
+//              設定の Candidate Score In Vr をオンにすると、代わりに視界の中の画面で「見やすさ」を 0〜10 点で採点する
+//              （スティックの左右・キーボードの ← → で点数を変え、トリガー・Enter・T で決定する）。
 //   ④ 候補の一覧を、設定の回数（candidateRounds）だけ繰り返す。
 //
 //   試行の開始と終了は、本番と同じく実験者の Space キーです。
 //
 // 【保存するデータ】
-//   ExperimentData/Candidate_評価者ID_日時.csv       … 採点（生データ。1行 = 1回の採点）
+//   ExperimentData/Candidate_評価者ID_日時.csv       … 1行 = 1まとまり（k の順番の記録。VR で採点しないときは score が空欄）
 //   ExperimentData/CandidateEval_…_frames.csv       … 各試行のフレームログ（本番と同じ形）
 //   集計と棒グラフは、メニュー「DynamicHighlights → 候補値評価を集計」で行います。
 //
@@ -37,7 +39,7 @@ using UnityEngine.InputSystem;
 namespace DynamicHighlights
 {
     /// <summary>
-    /// 影響度の候補を採点するモードです。
+    /// 影響度の候補を見比べて評価するモードです。
     /// </summary>
     public class CandidateEvaluationMode : ExperimentModeBase
     {
@@ -46,7 +48,7 @@ namespace DynamicHighlights
         {
             Waiting,  // 次の試行の開始待ち
             Running,  // 試行中
-            Scoring,  // 採点中
+            Scoring,  // 回答中（アンケート、または VR 内の採点）
             Finished, // すべて終了
         }
 
@@ -63,6 +65,9 @@ namespace DynamicHighlights
         private const float ConfirmDelay = 0.5f; // 採点の画面が出てすぐの押し間違いを防ぐ時間 [秒]
 
         public override string ModeName => "影響度候補値評価";
+
+        /// <summary>VR 内の画面で点数を付けるか（オフならアンケートに答える）</summary>
+        private bool ScoreInVr => flow.config.candidateScoreInVr;
 
         /// <summary>いまの状態</summary>
         public Phase CurrentPhase { get; private set; } = Phase.Finished;
@@ -195,7 +200,7 @@ namespace DynamicHighlights
             flow.headDisplay.Hide();
 
             string title = CurrentSet.IsBaseline
-                ? $"【基準の鑑賞】この見え方を {BaselineScore} 点とします"
+                ? (ScoreInVr ? $"【基準の鑑賞】この見え方を {BaselineScore} 点とします" : "【基準の鑑賞】（質問はありません）")
                 : $"【評価 {CurrentSet.Item.Order} / {_sets.Count - 1}】";
 
             flow.instructionPanel.Show(
@@ -236,9 +241,11 @@ namespace DynamicHighlights
 
             if (CurrentSet.IsBaseline)
             {
-                // 基準は採点せず、5点として記録して次へ
-                AppendScoreRow("0", "0", CandidateScores.BaselineLabel, BaselineScore);
-                NextSet($"基準の鑑賞は終わりです。\nいまの見え方を {BaselineScore} 点とします。\n\n");
+                // 基準は質問せずに次へ（VR で採点するときは 5点として記録する）
+                AppendScoreRow("0", "0", CandidateScores.BaselineLabel, ScoreInVr ? BaselineScore : (int?)null);
+                NextSet(ScoreInVr
+                    ? $"基準の鑑賞は終わりです。\nいまの見え方を {BaselineScore} 点とします。\n\n"
+                    : "基準の鑑賞は終わりです。\n\n");
             }
             else
             {
@@ -257,7 +264,12 @@ namespace DynamicHighlights
             flow.instructionPanel.Hide();
             _score = BaselineScore;
             _scoringStartTime = Time.unscaledTime;
-            ShowScore();
+            if (ScoreInVr)
+            {
+                ShowScore();
+                return;
+            }
+            flow.headDisplay.Show("6回の鑑賞が終わりました。\n\nHMD を外して、質問に答えてください。");
         }
 
         private void ShowScore()
@@ -275,6 +287,18 @@ namespace DynamicHighlights
 
         private void UpdateScoring()
         {
+            if (!ScoreInVr)
+            {
+                // 参加者がコントローラーに触れても進まないように、実験者の Enter キーだけで進む
+                Keyboard keyboard = Keyboard.current;
+                if (keyboard != null && (keyboard.enterKey.wasPressedThisFrame || keyboard.numpadEnterKey.wasPressedThisFrame) &&
+                    Time.unscaledTime - _scoringStartTime >= ConfirmDelay)
+                {
+                    ConfirmScore();
+                }
+                return;
+            }
+
             ControllerInput input = flow.controllerInput;
             if (input.StickStep != 0)
             {
@@ -289,12 +313,12 @@ namespace DynamicHighlights
         /// <summary>点数を変えます（0〜10 に収めます）。</summary>
         public void SetScore(int value)
         {
-            if (CurrentPhase != Phase.Scoring) return;
+            if (CurrentPhase != Phase.Scoring || !ScoreInVr) return;
             _score = Mathf.Clamp(value, 0, MaxScore);
             ShowScore();
         }
 
-        /// <summary>いまの点数で決定して、保存します。</summary>
+        /// <summary>回答を終えて次へ進みます（VR で採点するときは、いまの点数を保存します）。</summary>
         public void ConfirmScore()
         {
             if (CurrentPhase != Phase.Scoring) return;
@@ -303,11 +327,11 @@ namespace DynamicHighlights
             AppendScoreRow(item.Round.ToString(CultureInfo.InvariantCulture),
                 item.Order.ToString(CultureInfo.InvariantCulture),
                 item.Influence.ToString("0.#####", CultureInfo.InvariantCulture),
-                _score);
-            _scores.Add(new ScoreEntry(item.Influence, _score, _width));
+                ScoreInVr ? _score : (int?)null);
+            if (ScoreInVr) _scores.Add(new ScoreEntry(item.Influence, _score, _width));
 
             flow.headDisplay.Hide();
-            NextSet("採点を記録しました。\n\n");
+            NextSet(ScoreInVr ? "採点を記録しました。\n\n" : "");
         }
 
         /// <summary>次のまとまりに進みます。全部終わったら終了の表示にします。</summary>
@@ -330,10 +354,10 @@ namespace DynamicHighlights
         // 保存
         // =================================================================
 
-        private void AppendScoreRow(string round, string order, string influence, int score)
+        private void AppendScoreRow(string round, string order, string influence, int? score)
         {
             string line = string.Join(",", SanitizeId(_evaluatorId), round, order, influence,
-                score.ToString(CultureInfo.InvariantCulture), _setStartedAt, Now(), _width.ToString());
+                score?.ToString(CultureInfo.InvariantCulture) ?? "", _setStartedAt, Now(), _width.ToString());
             File.AppendAllText(ScoreFilePath, line + "\n", new UTF8Encoding(false));
         }
 
@@ -383,7 +407,14 @@ namespace DynamicHighlights
                         GUILayout.Label($"試行 {_trialIndex + 1}/{CurrentSet.Trials.Count}　{_trialTime:F1} 秒（Space で終了）");
                         break;
                     case Phase.Scoring:
-                        GUILayout.Label($"状態：採点中　{_score} 点（被験者がスティックとトリガーで入力。キーボードは ←→ と Enter）");
+                        if (ScoreInVr)
+                        {
+                            GUILayout.Label($"状態：採点中　{_score} 点（被験者がスティックとトリガーで入力。キーボードは ←→ と Enter）");
+                        }
+                        else
+                        {
+                            GUILayout.Label("状態：アンケート中。上の番号と k の行に回答を入力して、終わったら Enter");
+                        }
                         break;
                 }
             }

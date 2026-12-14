@@ -62,8 +62,8 @@ namespace DynamicHighlights.Tests
         {
             var settings = new SamplingSettings();
             Assert.AreEqual(1.0 / 72.0, settings.TimeStep, 1e-12);
-            CollectionAssert.AreEqual(new[] { 500f, 750f, 1000f }, settings.AccelerationAlphas); // 2026-12-11 の実測から決めた値
-            CollectionAssert.AreEqual(new[] { 500f, 750f, 1000f }, settings.DecelerationAlphas);
+            CollectionAssert.AreEqual(new[] { 5f, 10f, 500f, 750f, 1000f }, settings.AccelerationAlphas); // 僅かな加減速 ＋ 2026-12-11 の実測から決めた値
+            CollectionAssert.AreEqual(new[] { 5f, 10f, 500f, 750f, 1000f }, settings.DecelerationAlphas);
 
             foreach (MotionKind kind in new[] { MotionKind.Constant, MotionKind.Accelerate, MotionKind.Decelerate })
             {
@@ -178,7 +178,7 @@ namespace DynamicHighlights.Tests
             var settings = new SamplingSettings();
             List<SamplingRun> runs = ReversalSamplingReport.RunAll(settings, new[] { 0.01f, 0.02f, 0.04f });
             // 条件 7 × 領域 3 × 向き 2 × 動き 11
-            Assert.AreEqual(7 * 3 * 2 * 11, runs.Count);
+            Assert.AreEqual(7 * 3 * 2 * 15, runs.Count);
         }
         [Test]
         public void αを指定した減速は領域の端で止まり速さはルート2αD()

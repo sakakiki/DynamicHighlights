@@ -263,6 +263,7 @@ namespace DynamicHighlights.Core
              .Append(",dt:").Append(F(settings.TimeStep, "0.##########"))
              .Append(",leadIn:").Append(F(settings.LeadIn, "0.##########"))
              .Append(",leadInFrames:").Append(settings.LeadInFrames)
+             .Append(",slightMax:").Append(F(ReversalSampling.SlightAlphas[ReversalSampling.SlightAlphas.Length - 1], "0.##"))
              .Append(",alphaSource:").Append(Js(settings.AlphaSource))
              .Append(",measured:");
             AppendMeasurement(b, settings.Measurement);
@@ -405,7 +406,7 @@ table.cmp tbody tr { cursor: pointer; }
 table.cmp tbody tr:hover td { background: var(--page); }
 table.cmp td.worse { color: rgb(200,40,40); font-weight: bold; background: rgba(220,60,61,0.10); }
 table.cmp tfoot td { font-weight: bold; color: var(--text-primary); border-top: 2px solid var(--border); padding-top: 4px; }
-table.cmp tfoot tr.avg td { border-top: 1px solid var(--border); }
+table.cmp tfoot tr.avg td { border-top: 1px solid var(--border); padding-top: 2px; padding-bottom: 8px; }
 svg .diag { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 4 3; }
 svg .paneltitle { font-size: 12px; font-weight: 600; fill: var(--text-primary, currentColor); }
 svg .trail { fill: none; stroke: var(--text-secondary); stroke-width: 1; opacity: 0.4; }
@@ -466,8 +467,8 @@ svg .rg0 { fill: var(--rg0); } svg .rg1 { fill: var(--rg1); } svg .rg2 { fill: v
 
 <h3>v で固定と r で固定の比べ（組ごと）</h3>
 <p class='note'>上の散布図では、v で固定と r で固定のどの点どうしが同じ動きなのか分からないので、同じ k・領域・向き・動きの組で、幅の固定だけが違う2つの計算を1行に並べました。どちらかで反転があった組だけを載せています。
-逆向きの |Δv| の<b>平均</b>（「平均」の列）は、反転したフレーム1つあたりの値（合計 ÷ 反転したフレームの数）です。合計は反転したフレームが多いほど大きくなるので、1回の戻りの大きさは平均で比べてください。合計の行の平均は、全部の組の合計 ÷ 全部の反転したフレームの数です。いちばん下の「組の平均」は、各列の値を組どうしで平均したものです（「平均」の列だけは、その側で反転があった組で平均）。
-<b>値が大きい（悪い）方を赤く</b>しています（0.005° 未満の差は同じとみなす）。右向きと左向きは見どころをはさんで鏡写しなので、「見どころの奥・右向き」と「見どころの手前・左向き」は同じ値になります。行を押すと、v で固定の計算を下の4.に表示します。</p>
+逆向きの |Δv| の<b>平均</b>（「平均」の列）は、反転したフレーム1つあたりの値（合計 ÷ 反転したフレームの数）です。合計は反転したフレームが多いほど大きくなるので、1回の戻りの大きさは平均で比べてください。いちばん下の集計は、僅かな加減速（α = 5・10）と速い加減速（α = 500・750・1000）に分けています（値の大きさが何百倍も違い、混ぜると平均の意味がなくなるため）。「合計」の行の平均は、合計 ÷ 反転したフレームの数です。「組の平均」の行は、各列の値を組どうしで平均したものです（「平均」の列だけは、その側で反転があった組で平均）。
+<b>値が大きい（悪い）方を赤く</b>しています（差が 0.005° 以下で、大きい方の 1% 以下なら同じとみなす）。右向きと左向きは見どころをはさんで鏡写しなので、「見どころの奥・右向き」と「見どころの手前・左向き」は同じ値になります。行を押すと、v で固定の計算を下の4.に表示します。</p>
 <div class='card'><div id='cmpTable'></div></div>
 
 <h2>4. 1回の計算のグラフ</h2>
@@ -830,7 +831,6 @@ const DATA = /*DATA*/;
   function buildCmp() {
     const box = document.getElementById('cmpTable');
     box.textContent = '';
-    const same = 0.005; // これより差が小さい値は「同じ」とみなす [度]
     const rows = [];
     kList.forEach(k => {
       const vi = DATA.conditions.findIndex(c => c.dynamic && c.k === k && c.width === 'v');
@@ -850,35 +850,33 @@ const DATA = /*DATA*/;
     const h2 = html('tr', null, null, head);
     ['v 固定', 'r 固定', 'v 固定', 'r 固定', 'v 固定', 'r 固定', 'v 固定', 'r 固定', '差（v − r）'].forEach(s => html('th', 'num', s, h2));
     const body = html('tbody', null, null, table);
-    // 2つの値を並べ、大きい方（悪い方）に worse を付ける
-    function pair(tr, a, b, digits, eps) {
-      const ta = html('td', 'num', digits === 0 ? String(a) : fmt(a, digits), tr), tb = html('td', 'num', digits === 0 ? String(b) : fmt(b, digits), tr);
-      if (a - b > eps) ta.classList.add('worse'); else if (b - a > eps) tb.classList.add('worse');
+    // 小さい値（僅かな加減速）が「0.00」にならないように、0.1 未満は小数4桁で表示する
+    const num = x => fmt(x, x !== 0 && Math.abs(x) < 0.1 ? 4 : 2);
+    // 2つの値の差がこれ以下なら「同じ」とみなす：0.005° か、大きい方の 1% の小さい方
+    const tol = (a, b) => Math.min(0.005, 0.01 * Math.max(Math.abs(a), Math.abs(b)));
+    // 2つの値を並べ、大きい方（悪い方）に worse を付ける（isCount は「フレームの数」の整数）
+    function pair(tr, a, b, isCount) {
+      const show = x => isCount ? String(x) : num(x);
+      const ta = html('td', 'num', show(a), tr), tb = html('td', 'num', show(b), tr);
+      if (a - b > tol(a, b)) ta.classList.add('worse'); else if (b - a > tol(a, b)) tb.classList.add('worse');
     }
     // 平均（合計 ÷ フレーム数）の2つを並べる。フレームが 0 の方は「—」にして比べない
-    function meanPair(tr, sa, na, sb, nb, eps) {
-      if (na > 0 && nb > 0) { pair(tr, sa / na, sb / nb, 2, eps); return; }
-      html('td', 'num', na > 0 ? fmt(sa / na, 2) : '—', tr); html('td', 'num', nb > 0 ? fmt(sb / nb, 2) : '—', tr);
+    function meanPair(tr, sa, na, sb, nb) {
+      if (na > 0 && nb > 0) { pair(tr, sa / na, sb / nb); return; }
+      html('td', 'num', na > 0 ? num(sa / na) : '—', tr); html('td', 'num', nb > 0 ? num(sb / nb) : '—', tr);
     }
-    let tot = { vn: 0, rn: 0, vs: 0, rs: 0, vMax: 0, rMax: 0, eqMax: 0, vMean: 0, rMean: 0, eqMean: 0 };
+    const signed = x => (x > 0 ? '+' : '') + num(x);
     rows.forEach(row => {
       const tr = html('tr', null, null, body);
       html('td', null, String(row.k), tr);
       html('td', null, DATA.regions[row.g].name + '・' + DATA.directions[row.d], tr);
       html('td', null, motionLabel(row.m, row.g), tr);
-      pair(tr, row.v.rev, row.r.rev, 0, 0.5);
-      pair(tr, row.v.bsum, row.r.bsum, 2, same);
+      pair(tr, row.v.rev, row.r.rev, true);
+      pair(tr, row.v.bsum, row.r.bsum);
       // 平均：反転したフレーム1つあたりの逆向きの |Δv|（合計 ÷ 反転したフレームの数）。反転が無い方は「—」
-      meanPair(tr, row.v.bsum, row.v.rev, row.r.bsum, row.r.rev, same);
-      pair(tr, row.v.bmax, row.r.bmax, 2, same);
-      const diff = row.v.bmax - row.r.bmax;
-      html('td', 'num', (diff > 0 ? '+' : '') + fmt(diff, 2), tr);
-      tot.vn += row.v.rev; tot.rn += row.r.rev; tot.vs += row.v.bsum; tot.rs += row.r.bsum;
-      if (diff > same) tot.vMax++; else if (-diff > same) tot.rMax++; else tot.eqMax++;
-      if (row.v.rev > 0 && row.r.rev > 0) {
-        const dm = row.v.bsum / row.v.rev - row.r.bsum / row.r.rev;
-        if (dm > same) tot.vMean++; else if (-dm > same) tot.rMean++; else tot.eqMean++;
-      }
+      meanPair(tr, row.v.bsum, row.v.rev, row.r.bsum, row.r.rev);
+      pair(tr, row.v.bmax, row.r.bmax);
+      html('td', 'num', signed(row.v.bmax - row.r.bmax), tr);
       // 行を押すと、v で固定の計算を下の4.に表示する
       tr.addEventListener('click', () => {
         Object.assign(state, { c: row.vi, g: row.g, m: row.m, d: row.d });
@@ -886,29 +884,44 @@ const DATA = /*DATA*/;
         document.getElementById('runinfo').scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     });
+    // ---- いちばん下の集計 ----
+    // 僅かな加減速と速い加減速は値の大きさが何百倍も違うので、混ぜずに分けて集計する
     const foot = html('tfoot', null, null, table);
-    const tf = html('tr', null, null, foot);
-    const lab = html('td', null, '合計（' + rows.length + ' 組）', tf); lab.colSpan = 3;
-    pair(tf, tot.vn, tot.rn, 0, 0.5);
-    pair(tf, tot.vs, tot.rs, 1, 0.05);
-    meanPair(tf, tot.vs, tot.vn, tot.rs, tot.rn, same);
-    const c = html('td', 'num', '', tf); c.colSpan = 3;
-    // 組ごとの値を、全部の組で平均した行。
-    // 「平均」の列（反転したフレーム1つあたり）は、組ごとの平均を、その側で反転があった組だけで平均する
-    // （反転が無い組は 1フレームあたりの値が決まらないため）。合計の行の平均（全部の合計 ÷ 全部の数）とは少し違う。
-    const avg = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : NaN;
-    const vMeans = rows.filter(r => r.v.rev > 0).map(r => r.v.bsum / r.v.rev), rMeans = rows.filter(r => r.r.rev > 0).map(r => r.r.bsum / r.r.rev);
-    const ta = html('tr', 'avg', null, foot);
-    const la = html('td', null, '組の平均（' + rows.length + ' 組）', ta); la.colSpan = 3;
-    pair(ta, avg(rows.map(r => r.v.rev)), avg(rows.map(r => r.r.rev)), 2, 0.005);
-    pair(ta, avg(rows.map(r => r.v.bsum)), avg(rows.map(r => r.r.bsum)), 2, same);
-    pair(ta, avg(vMeans), avg(rMeans), 2, same);
-    pair(ta, avg(rows.map(r => r.v.bmax)), avg(rows.map(r => r.r.bmax)), 2, same);
-    const dAvg = avg(rows.map(r => r.v.bmax - r.r.bmax));
-    html('td', 'num', (dAvg > 0 ? '+' : '') + fmt(dAvg, 2), ta);
-    // 組ごとに、どちらが大きかったかの数（両方で反転があった組だけ数える平均と、全部の組で数える最大）
-    html('p', 'note', '大きい（悪い）方の組の数 ── 平均：v 固定 ' + tot.vMean + ' 組・r 固定 ' + tot.rMean + ' 組・同じ ' + tot.eqMean +
-      ' 組（両方で反転があった組）／最大：v 固定 ' + tot.vMax + ' 組・r 固定 ' + tot.rMax + ' 組・同じ ' + tot.eqMax + ' 組', box);
+    const avg = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0;
+    const notes = [];
+    [['僅かな加減速', row => DATA.motions[row.m].alpha <= S.slightMax], ['速い加減速', row => DATA.motions[row.m].alpha > S.slightMax]].forEach(([name, test]) => {
+      const group = rows.filter(test);
+      if (!group.length) return;
+      const alphas = Array.from(new Set(group.map(row => Math.round(DATA.motions[row.m].alpha)))).sort((a, b) => a - b);
+      const label = name + '（α = ' + alphas.join('・') + '）';
+      const sum = f => group.reduce((s, row) => s + f(row), 0);
+      const vn = sum(row => row.v.rev), rn = sum(row => row.r.rev), vs = sum(row => row.v.bsum), rs = sum(row => row.r.bsum);
+      // 合計の行（「平均」の列は、全部の合計 ÷ 全部のフレーム数）
+      const tf = html('tr', 'total', null, foot);
+      const lab = html('td', null, label + 'の合計（' + group.length + ' 組）', tf); lab.colSpan = 3;
+      pair(tf, vn, rn, true);
+      pair(tf, vs, rs);
+      meanPair(tf, vs, vn, rs, rn);
+      html('td', null, '', tf).colSpan = 3;
+      // 組ごとの値を平均した行。「平均」の列は、その側で反転があった組だけで平均する
+      const ta = html('tr', 'avg', null, foot);
+      const la = html('td', null, label + 'の組の平均', ta); la.colSpan = 3;
+      pair(ta, avg(group.map(row => row.v.rev)), avg(group.map(row => row.r.rev)));
+      pair(ta, avg(group.map(row => row.v.bsum)), avg(group.map(row => row.r.bsum)));
+      pair(ta, avg(group.filter(row => row.v.rev > 0).map(row => row.v.bsum / row.v.rev)), avg(group.filter(row => row.r.rev > 0).map(row => row.r.bsum / row.r.rev)));
+      pair(ta, avg(group.map(row => row.v.bmax)), avg(group.map(row => row.r.bmax)));
+      html('td', 'num', signed(avg(group.map(row => row.v.bmax - row.r.bmax))), ta);
+      // 組ごとに、どちらが大きかったかの数
+      const count = list => {
+        const c = { v: 0, r: 0, eq: 0 };
+        list.forEach(([a, b]) => { if (a - b > tol(a, b)) c.v++; else if (b - a > tol(a, b)) c.r++; else c.eq++; });
+        return 'v 固定 ' + c.v + ' 組・r 固定 ' + c.r + ' 組・同じ ' + c.eq + ' 組';
+      };
+      const both = group.filter(row => row.v.rev > 0 && row.r.rev > 0);
+      notes.push(label + 'で大きい（悪い）方の組の数 ── 平均：' + count(both.map(row => [row.v.bsum / row.v.rev, row.r.bsum / row.r.rev])) +
+        '（両方で反転があった組）／最大：' + count(group.map(row => [row.v.bmax, row.r.bmax])));
+    });
+    notes.forEach(s => html('p', 'note', s, box));
   }
 
   // ---------- 1回の計算を描く ----------

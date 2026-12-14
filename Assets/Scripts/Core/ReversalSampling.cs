@@ -126,13 +126,14 @@ namespace DynamicHighlights.Core
         /// <para>
         /// α は実測して決めます（2026-12 の教授の指摘）。2026-12-11 に HMD で計測した「制御が受ける α」の
         /// 計測ごとのピーク（ω の時刻を表示時刻に直した後、6回）をもとに、500・750・1000 に決めました（ReversalSampling.ChosenAlphas）。
+        /// これに、僅かな加減速 5・10（ReversalSampling.SlightAlphas）を加えた 5 通りを試します。
         /// メニューは、いまのログのピークの最小・中央値・最大も参考としてレポートに載せます（AttachMeasurement）。
         /// </para>
         /// </summary>
-        public float[] AccelerationAlphas = (float[])ReversalSampling.ChosenAlphas.Clone();
+        public float[] AccelerationAlphas = ReversalSampling.DefaultAlphas();
 
         /// <summary>減速の動きで試す角加速度 α [度/秒²]（加速と同じ値）</summary>
-        public float[] DecelerationAlphas = (float[])ReversalSampling.ChosenAlphas.Clone();
+        public float[] DecelerationAlphas = ReversalSampling.DefaultAlphas();
 
         /// <summary>α の出どころの説明（レポートに表示する）</summary>
         public string AlphaSource = ReversalSampling.ChosenAlphasSource;
@@ -411,9 +412,27 @@ namespace DynamicHighlights.Core
         /// </summary>
         public static readonly float[] ChosenAlphas = { 500f, 750f, 1000f };
 
+        /// <summary>
+        /// 僅かな加減速の角加速度 α [度/秒²]（加速・減速とも）。
+        /// <para>
+        /// 実測のピークから決めた ChosenAlphas は、振り始めや止まり際の速い変化です。
+        /// これに対して、ほぼ定速で少しずつ速さが変わる動きも調べるために加えています。
+        /// 領域の 20° を一様に加減速するので、速さは最大でも √(2·α·20°) ≈ 14・20°/秒で、ω₀（45°/秒）より遅い動きです。
+        /// </para>
+        /// </summary>
+        public static readonly float[] SlightAlphas = { 5f, 10f };
+
+        /// <summary>試す α の初期値：僅かな加減速（SlightAlphas）＋ 実測から決めた値（ChosenAlphas）</summary>
+        public static float[] DefaultAlphas()
+        {
+            var list = new List<float>(SlightAlphas);
+            list.AddRange(ChosenAlphas);
+            return list.ToArray();
+        }
+
         /// <summary>ChosenAlphas の出どころの説明（レポートに表示する）</summary>
         public const string ChosenAlphasSource =
-            "2026-12-11 の HMD の実測（頭の動きの計測 6 回、制御が受ける α の計測ごとのピーク）をもとに決めた値。" +
+            "5・10 は僅かな加減速として加えた値。500・750・1000 は2026-12-11 の HMD の実測（頭の動きの計測 6 回、制御が受ける α の計測ごとのピーク）をもとに決めた値。" +
             "ピークは加速 494〜714・減速 471〜812（最小 ≈ 500、中央値 ≈ 750）。1回だけあった 1500〜1900 は HMD の先読みの行きすぎによるものなので除き、上を 1000 とした";
 
         /// <summary>

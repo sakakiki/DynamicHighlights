@@ -54,43 +54,55 @@ namespace DynamicHighlights.Core
             b.Append("window.REPLAY = {placeholder:").Append(placeholder ? "true" : "false").Append(",recordings:[");
             for (int i = 0; i < recordings.Count; i++)
             {
-                HeadRecording rec = recordings[i];
-                List<SamplingFrame>[] replays = new List<SamplingFrame>[conditions.Count];
-                for (int c = 0; c < conditions.Count; c++) replays[c] = ReplaySampling.Replay(settings, conditions[c], rec);
-
                 if (i > 0) b.Append(',');
-                b.Append("\n{name:").Append(Js(rec.Name))
-                 .Append(",pattern:").Append(Js(rec.Pattern))
-                 .Append(",side:").Append(Js(rec.Side))
-                 .Append(",phi:").Append(rec.Phi.ToString("0.##", Inv));
-                // 時刻・r・ω は条件によらず同じなので、1回だけ書く
-                b.Append(",t:"); Append(b, rec.Time.Count, n => rec.Time[n].ToString("0.#####", Inv));
-                b.Append(",r:"); Append(b, rec.R.Count, n => rec.R[n].ToString("0.####", Inv));
-                b.Append(",w:"); Append(b, rec.R.Count, n => replays[0][n].Omega.ToString("0.###", Inv));
-                b.Append(",late:"); Append(b, rec.R.Count, n => rec.Late[n] ? "1" : "0");
-                b.Append(",runs:[");
-                for (int c = 0; c < conditions.Count; c++)
-                {
-                    List<SamplingFrame> frames = replays[c];
-                    ReversalStats stats = ReversalSampling.CountReversals(frames);
-                    var reversed = new List<int>();
-                    for (int n = 1; n < frames.Count; n++)
-                    {
-                        if (frames[n].Evaluated && frames[n].DeltaR * frames[n].DeltaV < 0f) reversed.Add(n);
-                    }
-                    if (c > 0) b.Append(',');
-                    // n：数えたフレーム（Δr ≠ 0）、rev：反転したフレーム [番号, Δr, Δv]
-                    b.Append("{n:").Append(stats.Frames);
-                    b.Append(",v:"); Append(b, frames.Count, k => frames[k].V.ToString("0.####", Inv));
-                    b.Append(",rev:"); Append(b, reversed.Count, k =>
-                        "[" + reversed[k].ToString(Inv) + "," + frames[reversed[k]].DeltaR.ToString("G5", Inv) + "," +
-                        frames[reversed[k]].DeltaV.ToString("G5", Inv) + "]");
-                    b.Append('}');
-                }
-                b.Append("]}");
+                b.Append('\n');
+                AppendRecording(b, settings, conditions, recordings[i]);
             }
-            b.Append("\n]};\n");
+            // ω の細かいゆらぎ（6章のモデルと比べる。実測の値なので、こちらのファイルに入れる）
+            ModelSampling.Ripple(settings, recordings, out double omegaSd, out double alphaSd);
+            b.Append("\n],ripple:{omega:").Append(omegaSd.ToString("0.###", Inv))
+             .Append(",alpha:").Append(alphaSd.ToString("0.#", Inv)).Append("}};\n");
             return b.ToString();
+        }
+
+        /// <summary>
+        /// 1つの記録を全部の条件に通して、JavaScript のオブジェクトとして書きます（6章の例のグラフでも使います）。
+        /// </summary>
+        internal static void AppendRecording(StringBuilder b, SamplingSettings settings,
+            IList<SamplingCondition> conditions, HeadRecording rec)
+        {
+            List<SamplingFrame>[] replays = new List<SamplingFrame>[conditions.Count];
+            for (int c = 0; c < conditions.Count; c++) replays[c] = ReplaySampling.Replay(settings, conditions[c], rec);
+
+            b.Append("{name:").Append(Js(rec.Name))
+             .Append(",pattern:").Append(Js(rec.Pattern))
+             .Append(",side:").Append(Js(rec.Side))
+             .Append(",phi:").Append(rec.Phi.ToString("0.##", Inv));
+            // 時刻・r・ω は条件によらず同じなので、1回だけ書く
+            b.Append(",t:"); Append(b, rec.Time.Count, n => rec.Time[n].ToString("0.#####", Inv));
+            b.Append(",r:"); Append(b, rec.R.Count, n => rec.R[n].ToString("0.####", Inv));
+            b.Append(",w:"); Append(b, rec.R.Count, n => replays[0][n].Omega.ToString("0.###", Inv));
+            b.Append(",late:"); Append(b, rec.R.Count, n => rec.Late[n] ? "1" : "0");
+            b.Append(",runs:[");
+            for (int c = 0; c < conditions.Count; c++)
+            {
+                List<SamplingFrame> frames = replays[c];
+                ReversalStats stats = ReversalSampling.CountReversals(frames);
+                var reversed = new List<int>();
+                for (int n = 1; n < frames.Count; n++)
+                {
+                    if (frames[n].Evaluated && frames[n].DeltaR * frames[n].DeltaV < 0f) reversed.Add(n);
+                }
+                if (c > 0) b.Append(',');
+                // n：数えたフレーム（Δr ≠ 0）、rev：反転したフレーム [番号, Δr, Δv]
+                b.Append("{n:").Append(stats.Frames);
+                b.Append(",v:"); Append(b, frames.Count, k => frames[k].V.ToString("0.####", Inv));
+                b.Append(",rev:"); Append(b, reversed.Count, k =>
+                    "[" + reversed[k].ToString(Inv) + "," + frames[reversed[k]].DeltaR.ToString("G5", Inv) + "," +
+                    frames[reversed[k]].DeltaV.ToString("G5", Inv) + "]");
+                b.Append('}');
+            }
+            b.Append("]}");
         }
 
         // =================================================================
@@ -241,11 +253,16 @@ namespace DynamicHighlights.Core
     const s = rpStats(run.rev);
     document.getElementById('rpInfo').textContent = DATA.conditions[rp.cond].name + '／' + rpRecLabel(rp.rec) + '／φ = ' + rec.phi + '°　反転したフレーム ' +
       s.count + ' / ' + run.n + '　逆向きの |Δv| の合計 ' + rpNum(s.sum) + '°・最大 ' + rpNum(s.max) + '°（' + rec.name + '）';
+    // 数えないフレーム（最初の N + 1 と、描画が遅れたフレームとその後ろ N + 1）を帯で示す
+    rpCharts('rp', rec, run, i => i < S.leadInFrames || rec.late.slice(Math.max(0, i - S.leadInFrames), i + 1).indexOf(1) >= 0);
+  }
+
+  // r と v、ω、Δv の3つのグラフを prefix + 'RV' / 'W' / 'DV' に描く。skipped(i) のフレームは帯で示す
+  function rpCharts(prefix, rec, run, skipped) {
+    const t = rec.t, n = t.length;
     const xr = [t[0], t[n - 1]];
     const dv = run.v.map((v, i) => i ? v - run.v[i - 1] : 0);
     const isRev = new Set(run.rev.map(x => x[0]));
-    // 数えないフレーム（最初の N + 1 と、描画が遅れたフレームとその後ろ N + 1）を帯で示す
-    const skipped = i => i < S.leadInFrames || rec.late.slice(Math.max(0, i - S.leadInFrames), i + 1).indexOf(1) >= 0;
     function shade(f) {
       for (let i = 1; i < n; i++) if (skipped(i)) el('rect', { x: f.x(t[i - 1]), y: f.m.t, width: Math.max(0.5, f.x(t[i]) - f.x(t[i - 1])), height: f.H - f.m.t - f.m.b, class: 'lead' }, f.plot);
     }
@@ -262,13 +279,13 @@ namespace DynamicHighlights.Core
       });
       f.svg.addEventListener('pointerleave', hideTip);
     }
-    const f1 = frame('rpRV', 260, xr, extent([rec.r, run.v], 0.06), '時刻 [秒]', '角度 [度]');
+    const f1 = frame(prefix + 'RV', 260, xr, extent([rec.r, run.v], 0.06), '時刻 [秒]', '角度 [度]');
     shade(f1); path(f1, t, rec.r, 0, 'ln s1'); path(f1, t, run.v, 0, 'ln s2'); dots(f1, run.v); hover(f1);
-    const f2 = frame('rpW', 160, xr, extent([rec.w, [S.omega0, -S.omega0]], 0.06), '時刻 [秒]', 'ω [度/秒]');
+    const f2 = frame(prefix + 'W', 160, xr, extent([rec.w, [S.omega0, -S.omega0]], 0.06), '時刻 [秒]', 'ω [度/秒]');
     shade(f2); zero(f2);
     [S.omega0, -S.omega0].forEach(v => el('line', { x1: f2.m.l, x2: f2.W - f2.m.r, y1: f2.y(v), y2: f2.y(v), class: 'ref' }, f2.plot));
     path(f2, t, rec.w, 0, 'ln s1'); hover(f2);
-    const f3 = frame('rpDV', 160, xr, extent([dv.slice(1)], 0.08, true), '時刻 [秒]', 'Δv [度]');
+    const f3 = frame(prefix + 'DV', 160, xr, extent([dv.slice(1)], 0.08, true), '時刻 [秒]', 'Δv [度]');
     shade(f3); zero(f3); path(f3, t, dv, 1, 'ln s2'); dots(f3, dv); hover(f3);
   }
 

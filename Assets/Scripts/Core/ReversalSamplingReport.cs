@@ -94,7 +94,10 @@ namespace DynamicHighlights.Core
             var utf8Bom = new UTF8Encoding(true); // Excel で文字化けしないように BOM を付ける
             File.WriteAllText(Path.Combine(folder, "summary.csv"), BuildSummaryCsv(runs, settings.Phi), utf8Bom);
             File.WriteAllText(Path.Combine(folder, "frames.csv"), BuildFramesCsv(runs, settings), utf8Bom);
-            File.WriteAllText(Path.Combine(folder, "report.html"), BuildHtml(runs, settings, influences), new UTF8Encoding(false));
+            // 6章（実測の傾向をもとにしたモデル）。実測のデータは使わないので、report.html に埋め込む
+            ModelResult modelResult = ModelReport.Run(settings, new ModelSettings(), ReversalSampling.DefaultConditions(influences));
+            File.WriteAllText(Path.Combine(folder, "model_summary.csv"), ModelReport.BuildCsv(modelResult), utf8Bom);
+            File.WriteAllText(Path.Combine(folder, "report.html"), BuildHtml(runs, settings, influences, modelResult), new UTF8Encoding(false));
             // 5章（実測の頭の動きを使った模擬）のデータは別のファイル。記録が無ければ「データなし」を書く
             File.WriteAllText(Path.Combine(folder, ReplayReport.DataFileName),
                 ReplayReport.BuildDataScript(recordings, settings, ReversalSampling.DefaultConditions(influences), placeholder),
@@ -247,7 +250,8 @@ namespace DynamicHighlights.Core
         }
 
         /// <summary>report.html の中身を作ります。</summary>
-        public static string BuildHtml(List<SamplingRun> runs, SamplingSettings settings, IList<float> influences)
+        public static string BuildHtml(List<SamplingRun> runs, SamplingSettings settings, IList<float> influences,
+            ModelResult modelResult = null)
         {
             List<SamplingCondition> conditions = ReversalSampling.DefaultConditions(influences);
             SamplingRegion[] regions = ReversalSampling.DefaultRegions(settings.Phi);
@@ -338,6 +342,9 @@ namespace DynamicHighlights.Core
             return HtmlTemplate
                 .Replace("/*REPLAY_HTML*/", ReplayReport.SectionHtml)
                 .Replace("/*REPLAY_JS*/", ReplayReport.SectionScript)
+                .Replace("/*MODEL_HTML*/", ModelReport.SectionHtml)
+                .Replace("/*MODEL_JS*/", ModelReport.BuildScript(modelResult ??
+                    ModelReport.Run(settings, new ModelSettings(), conditions)))
                 .Replace("/*DATA*/", b.ToString());
         }
 
@@ -404,7 +411,7 @@ svg .axis { stroke: var(--axis); stroke-width: 1; }
 svg .zero { stroke: var(--text-secondary); stroke-width: 1; }
 svg .lead { fill: var(--lead); }
 svg .ln { fill: none; stroke-width: 2; stroke-linejoin: round; }
-svg .ln.s1 { stroke: var(--series-1); } svg .ln.s2 { stroke: var(--series-2); } svg .ln.n { stroke: var(--neutral); }
+svg .ln.s1 { stroke: var(--series-1); } svg .ln.s2 { stroke: var(--series-2); } svg .ln.s3 { stroke: var(--series-3); } svg .ln.n { stroke: var(--neutral); }
 svg .revzone { fill: rgba(220,60,61,0.08); }
 .eqrow { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
 table.cmp { border-collapse: collapse; font-size: 12px; width: 100%; }
@@ -519,7 +526,7 @@ svg .rg0 { fill: var(--rg0); } svg .rg1 { fill: var(--rg1); } svg .rg2 { fill: v
   <div class='legend'><span class='dot' style='--c: var(--series-1)'>反転していないフレーム</span><span class='dot' style='--c: var(--critical)'>反転したフレーム</span><span class='dash' style='--c: var(--text-secondary)'>Δv = Δr（視界が頭と同じだけ動く）</span></div>
 </div>
 
-/*REPLAY_HTML*/</main>
+/*REPLAY_HTML*//*MODEL_HTML*/</main>
 <div id='tip' class='tip' hidden></div>
 <script>
 const DATA = /*DATA*/;
@@ -1085,7 +1092,7 @@ const DATA = /*DATA*/;
     f5.svg.addEventListener('pointerleave', hideTip);
   }
 
-/*REPLAY_JS*/  buildHeatToggle();
+/*REPLAY_JS*//*MODEL_JS*/  buildHeatToggle();
   buildHeat();
   buildAllLegend();
   buildAll();
@@ -1097,8 +1104,9 @@ const DATA = /*DATA*/;
   syncControls();
   render();
   buildReplay();
+  buildModel();
   let timer = 0;
-  window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => { buildAll(); render(); if (RP) buildReplay(); }, 150); });
+  window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => { buildAll(); render(); if (RP) buildReplay(); buildModel(); }, 150); });
 })();
 </script>
 </body>

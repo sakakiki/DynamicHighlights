@@ -97,6 +97,7 @@ namespace DynamicHighlights.Core
             // 6章（実測の傾向をもとにしたモデル）。実測のデータは使わないので、report.html に埋め込む
             ModelResult modelResult = ModelReport.Run(settings, new ModelSettings(), ReversalSampling.DefaultConditions(influences));
             File.WriteAllText(Path.Combine(folder, "model_summary.csv"), ModelReport.BuildCsv(modelResult), utf8Bom);
+            File.WriteAllText(Path.Combine(folder, "model_sets.csv"), ModelReport.BuildSetCsv(modelResult), utf8Bom);
             File.WriteAllText(Path.Combine(folder, "report.html"), BuildHtml(runs, settings, influences, modelResult), new UTF8Encoding(false));
             // 5章（実測の頭の動きを使った模擬）のデータは別のファイル。記録が無ければ「データなし」を書く
             File.WriteAllText(Path.Combine(folder, ReplayReport.DataFileName),

@@ -50,6 +50,32 @@ namespace DynamicHighlights.Tests
         }
 
         [Test]
+        public void 鑑賞を行きと戻りのセットに分けて反転を足し合わせる()
+        {
+            // 見る → 行き（2フレーム）→ 見る（2フレーム）→ 戻り（1フレーム）
+            var phases = new List<ModelPhase>
+            {
+                ModelPhase.Look, ModelPhase.Accelerate, ModelPhase.Decelerate,
+                ModelPhase.Look, ModelPhase.Look, ModelPhase.Accelerate,
+            };
+            float[] dr = { 0f, 1f, 1f, 1f, 1f, -1f };
+            float[] dv = { 0f, -0.5f, 2f, -0.25f, -9f, 0.75f };
+            var frames = new List<SamplingFrame>();
+            for (int i = 0; i < dr.Length; i++)
+                frames.Add(new SamplingFrame { DeltaR = dr[i], DeltaV = dv[i], Evaluated = true });
+
+            List<ModelSet> sets = ModelReport.SumSets(frames, phases, 1); // 止まった後の1フレームまで含める
+
+            Assert.AreEqual(2, sets.Count);
+            Assert.IsFalse(sets[0].Return);
+            Assert.AreEqual(2, sets[0].Reversed);
+            Assert.AreEqual(0.75, sets[0].BackSum, 1e-6);
+            Assert.AreEqual(0.5, sets[0].BackMax, 1e-6);
+            Assert.IsTrue(sets[1].Return);
+            Assert.AreEqual(0.75, sets[1].BackSum, 1e-6);
+        }
+
+        [Test]
         public void 同じ種なら同じ動きになりブレを大きくすると揺れが大きくなる()
         {
             var settings = new SamplingSettings();

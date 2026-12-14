@@ -69,6 +69,23 @@ namespace DynamicHighlights.Core
         }
     }
 
+    /// <summary>
+    /// 1セット（止まった状態から動き出し、また止まるまで）の反転の合計です。
+    /// 1回の鑑賞には「行き（正面 → 見るために止まる）」と「戻り（→ 正面で止まる）」の2セットがあります。
+    /// </summary>
+    public class ModelSet
+    {
+        public int Level;      // ブレの大きさの番号
+        public int Condition;  // 条件の番号
+        public int Placement;  // 配置の番号
+        public bool Left;      // 左向き
+        public int Trial;      // 配置 × 左右の中で何回目か（1 から）
+        public bool Return;    // 戻りなら true
+        public int Reversed;   // 反転したフレーム
+        public double BackSum; // 逆向きの |Δv| の合計 [度]
+        public double BackMax; // 逆向きの |Δv| の最大 [度]
+    }
+
     /// <summary>モデルの計算の結果</summary>
     public class ModelResult
     {
@@ -81,6 +98,7 @@ namespace DynamicHighlights.Core
         public double RippleOmega, RippleAlpha; // 標準のブレのときの ω のゆらぎ
         public readonly List<ModelMotion> Examples = new List<ModelMotion>(); // 例のグラフに出す動き
         public readonly List<int> ExampleNoise = new List<int>();             // その動きのブレの番号
+        public readonly List<ModelSet> Sets = new List<ModelSet>();           // 1セットごとの反転の合計
     }
 
     public static class ModelReport
@@ -89,6 +107,37 @@ namespace DynamicHighlights.Core
         public const float MovingSpeed = 5f;
 
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+        /// <summary>
+        /// 1回の鑑賞を「動き出し → 止まる」のセットに分けて、セットごとに反転を足し合わせます（[0] が行き、[1] が戻り）。
+        /// ω は 5 フレーム平均なので、頭が止まった直後もしばらく s が変わります。そのため止まってから settle フレームまでを含めます。
+        /// </summary>
+        public static List<ModelSet> SumSets(List<SamplingFrame> frames, List<ModelPhase> phases, int settle)
+        {
+            var sets = new List<ModelSet>();
+            int n = 0;
+            while (n < frames.Count)
+            {
+                if (phases[n] == ModelPhase.Look) { n++; continue; }
+
+                int end = n; // 動いている区間の終わり（この番号は含まない）
+                while (end < frames.Count && phases[end] != ModelPhase.Look) end++;
+
+                var set = new ModelSet { Return = sets.Count > 0 };
+                for (int i = Math.Max(1, n); i < Math.Min(frames.Count, end + settle); i++)
+                {
+                    SamplingFrame f = frames[i];
+                    if (!f.Evaluated || f.DeltaR * f.DeltaV >= 0f) continue; // Δr = 0 もここで除かれる
+                    double back = Math.Abs(f.DeltaV);
+                    set.Reversed++;
+                    set.BackSum += back;
+                    set.BackMax = Math.Max(set.BackMax, back);
+                }
+                sets.Add(set);
+                n = end;
+            }
+            return sets;
+        }
 
         private static ModelTally[][] Tallies(int groups, int conditions)
         {
@@ -129,6 +178,15 @@ namespace DynamicHighlights.Core
                     {
                         List<SamplingFrame> frames = ReplaySampling.Replay(settings, conditions[c], motion.Recording);
                         result.ByNoise[level][c].Add(frames, motion.Phases);
+                        foreach (ModelSet set in SumSets(frames, motion.Phases, settings.FrameCount))
+                        {
+                            set.Level = level;
+                            set.Condition = c;
+                            set.Placement = placement;
+                            set.Left = trial.Left;
+                            set.Trial = i % model.TrialsPerPlacement + 1;
+                            result.Sets.Add(set);
+                        }
                         if (level == standard) result.ByPlacement[placement][c].Add(frames, motion.Phases);
                     }
                     if (level == standard) standardRecordings.Add(motion.Recording);
@@ -186,6 +244,45 @@ namespace DynamicHighlights.Core
             return b.ToString();
         }
 
+        /// <summary>1セットごとの表（model_sets.csv）を作ります。</summary>
+        public static string BuildSetCsv(ModelResult result)
+        {
+            var b = new StringBuilder("noise_deg_per_s,condition,placement,side,trial,leg,reversed,back_sum_deg,back_max_deg\n");
+            foreach (ModelSet s in result.Sets)
+            {
+                b.Append(N(result.Model.NoiseLevels[s.Level])).Append(",\"").Append(result.Conditions[s.Condition].Name).Append("\",")
+                 .Append(result.Model.Placements[s.Placement].Name).Append(',').Append(s.Left ? "左" : "右").Append(',')
+                 .Append(s.Trial).Append(',').Append(s.Return ? "戻り" : "行き").Append(',').Append(s.Reversed).Append(',')
+                 .Append(N(s.BackSum)).Append(',').Append(N(s.BackMax)).Append('\n');
+            }
+            return b.ToString();
+        }
+
+        // JavaScript 用：[ブレの大きさ][条件] = [[配置, 合計の角度, 反転したフレーム, 戻りか], ...]
+        private static void AppendSets(StringBuilder b, ModelResult result)
+        {
+            var groups = new StringBuilder[result.Model.NoiseLevels.Length, result.Conditions.Count];
+            foreach (ModelSet s in result.Sets)
+            {
+                StringBuilder g = groups[s.Level, s.Condition] ?? (groups[s.Level, s.Condition] = new StringBuilder());
+                if (g.Length > 0) g.Append(',');
+                g.Append('[').Append(s.Placement).Append(',').Append(N(s.BackSum)).Append(',').Append(s.Reversed)
+                 .Append(',').Append(s.Return ? 1 : 0).Append(']');
+            }
+            b.Append('[');
+            for (int level = 0; level < groups.GetLength(0); level++)
+            {
+                b.Append(level > 0 ? ",\n[" : "[");
+                for (int c = 0; c < groups.GetLength(1); c++)
+                {
+                    if (c > 0) b.Append(',');
+                    b.Append('[').Append(groups[level, c]).Append(']');
+                }
+                b.Append(']');
+            }
+            b.Append(']');
+        }
+
         private static void AppendTallies(StringBuilder b, ModelTally[][] tallies)
         {
             b.Append('[');
@@ -236,6 +333,7 @@ namespace DynamicHighlights.Core
             b.Append(",noise:"); AppendTallies(b, result.ByNoise);
             b.Append(",place:"); AppendTallies(b, result.ByPlacement);
             b.Append(",speed:"); AppendTallies(b, result.BySpeed);
+            b.Append(",sets:"); AppendSets(b, result);
 
             b.Append(",examples:[");
             for (int i = 0; i < result.Examples.Count; i++)
@@ -267,6 +365,12 @@ namespace DynamicHighlights.Core
 <div class='card'><p class='stat' id='mdRipple'></p><div id='mdCheck'></div></div>
 <h3>条件ごとのまとめ（ブレは標準）</h3>
 <div class='card'><div id='mdSum'></div></div>
+<h3>1セット（止まった状態から動き出して、見るために止まるまで）の逆向きの合計角度 [°]</h3>
+<p class='note'>1セットの中で反転したフレーム（Δr·Δv &lt; 0）の |Δv| を全部足した値を、セットごとに求めて並べたものです。正面から目的の角度（30・45・60°）まで回って止まる<b>行き</b>が対象で、止まった直後の 5 フレームも含めます。頭が止まっていて視界だけが動くフレーム（Δr = 0）は数えません。参考に、正面へ戻って止まるまで（戻り）の平均も出します。</p>
+<div class='card'><p class='note' id='mdSetCount'></p><div id='mdSet'></div></div>
+<h3>1セットの合計角度 [°]：配置ごとの平均（かっこ内は最大）と、ブレの大きさごとの平均</h3>
+<div class='card'><div id='mdSetPlace'></div></div>
+<div class='card'><div id='mdSetNoise'></div></div>
 <h3>ブレの大きさと速さの影響</h3>
 <p class='note'>左の2つはブレの大きさだけを、右の2つは回る速さの最大だけを変えた結果です。上の段が v で固定、下の段が r で固定です。先行研究（s が一定）は反転しないので、線は描きません。</p>
 <div class='controls'><label>縦軸 <select id='mdMetric'></select></label></div>
@@ -352,6 +456,8 @@ namespace DynamicHighlights.Core
         return [c.name, r ? pct(r.rev, r.n) + '（' + r.rev + '）' : '—', pct(t.mr, t.mn), r ? pct(r.r1, r.n) + '（' + r.r1 + '）' : '—', pct(t.m1, t.mn)];
       }));
 
+    mdSetTables();
+
     mdTable('mdPhase', ['条件', '加速', '一定の速さ', '減速', '止まって見ている間'],
       DATA.conditions.map((c, ci) => {
         const t = std[ci];
@@ -359,6 +465,28 @@ namespace DynamicHighlights.Core
       }));
     mdTable('mdPlace', ['条件'].concat(MD.placements.map(p => p[0])),
       DATA.conditions.map((c, ci) => [c.name].concat(MD.place.map(g => fmt(g[ci].rev / g[ci].k, 1) + ' / ' + rpNum(g[ci].max)))));
+  }
+
+  // 1セット（動き出し → 止まる）ごとの逆向きの合計角度の表
+  function mdSetTables() {
+    const pick = (level, ci, leg) => MD.sets[level][ci].filter(x => x[3] === leg);
+    const mean = a => a.reduce((s, x) => s + x, 0) / a.length;
+    document.getElementById('mdSetCount').textContent = 'ブレは標準（' + MD.levels[MD.standard] + '°/秒）。行き・戻りのそれぞれで、条件ごとに ' +
+      pick(MD.standard, 0, 0).length + ' セットです。';
+    mdTable('mdSet', ['条件', '平均', '中央値', '95% のセットがこの値以下', '最大', '反転したフレーム（平均）', '戻りの平均'],
+      DATA.conditions.map((c, ci) => {
+        const go = pick(MD.standard, ci, 0), sums = go.map(x => x[1]).sort((a, b) => a - b), n = sums.length;
+        const median = (sums[Math.floor((n - 1) / 2)] + sums[Math.floor(n / 2)]) / 2;
+        return [c.name, rpNum(mean(sums)), rpNum(median), rpNum(sums[Math.ceil(0.95 * n) - 1]), rpNum(sums[n - 1]),
+          fmt(mean(go.map(x => x[2])), 1), rpNum(mean(pick(MD.standard, ci, 1).map(x => x[1])))];
+      }));
+    mdTable('mdSetPlace', ['条件'].concat(MD.placements.map(p => p[0] + '（' + p[2] + '° 回る）')),
+      DATA.conditions.map((c, ci) => [c.name].concat(MD.placements.map((p, pi) => {
+        const sums = pick(MD.standard, ci, 0).filter(x => x[0] === pi).map(x => x[1]);
+        return rpNum(mean(sums)) + '（' + rpNum(Math.max(...sums)) + '）';
+      }))));
+    mdTable('mdSetNoise', ['条件'].concat(MD.levels.map(l => 'ブレ ' + l + '°/秒')),
+      DATA.conditions.map((c, ci) => [c.name].concat(MD.levels.map((l, li) => rpNum(mean(pick(li, ci, 0).map(x => x[1])))))));
   }
 
   // ブレの大きさ・速さを横軸にした折れ線。上の段が v で固定、下の段が r で固定

@@ -40,6 +40,8 @@ button:hover { border-color: var(--axis); }
 .legend .pick { display: inline-flex; align-items: center; gap: 6px; }
 .chartbox { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 4px 6px 2px; margin-bottom: 10px; }
 .chartbox .title { font-weight: bold; font-size: 13px; padding: 4px 8px 0; }
+.axsel { float: right; font-size: 12px; color: var(--muted); font-weight: normal; }
+.axsel select { width: auto; padding: 1px 4px; font-size: 12px; }
 .chartbox .title span { font-weight: normal; color: var(--muted); font-size: 12px; margin-left: 8px; }
 svg.chart { width: 100%; display: block; }
 svg text { fill: var(--muted); font-size: 11px; font-family: inherit; }
@@ -108,9 +110,9 @@ table.sum th { background: var(--panel); font-weight: bold; }
 <section class="charts">
   <div class="legend" id="legend"></div>
 
-  <div class="chartbox"><div class="title">傾き s の変化<span>横軸：時間 t [秒]　縦軸：傾き s（1 = 制御なし、s₀ = 先行研究と同じ）</span></div><svg class="chart" id="chS" viewBox="0 0 900 340"></svg></div>
-  <div class="chartbox"><div class="title">s の 1 フレームの変化 |Δs|<span>大きいほど、頭が動いていなくても視界が飛びやすい</span></div><svg class="chart" id="chD" viewBox="0 0 900 190"></svg></div>
-  <div class="chartbox"><div class="title">角速度 ω<span>基準の動き（窓なし）と、各設定が使う ω の平均</span></div><svg class="chart" id="chW" viewBox="0 0 900 220"></svg></div>
+  <div class="chartbox"><div class="title">傾き s の変化<span>横軸：時間 t [秒]　縦軸：傾き s（1 = 制御なし、s₀ = 先行研究と同じ）</span><label class="axsel">縦軸の範囲 <select id="axS"><option value="s0">s₀−0.05 〜 1.05（固定）</option><option value="0">0 〜 1.05（固定）</option><option value="auto">自動</option></select></label></div><svg class="chart" id="chS" viewBox="0 0 900 340"></svg></div>
+  <div class="chartbox"><div class="title">s の 1 フレームの変化 |Δs|<span>大きいほど、頭が動いていなくても視界が飛びやすい</span><label class="axsel">縦軸の範囲 <select id="axD"><option value="0.1">0 〜 0.1（固定）</option><option value="0.2">0 〜 0.2（固定）</option><option value="0.5" selected>0 〜 0.5（固定）</option><option value="auto">自動</option></select></label></div><svg class="chart" id="chD" viewBox="0 0 900 190"></svg></div>
+  <div class="chartbox"><div class="title">角速度 ω<span>基準の動き（窓なし）と、各設定が使う ω の平均</span><label class="axsel">縦軸の範囲 <select id="axW"><option value="100">0 〜 100（固定）</option><option value="200" selected>0 〜 200（固定）</option><option value="300">0 〜 300（固定）</option><option value="auto">自動</option></select></label></div><svg class="chart" id="chW" viewBox="0 0 900 220"></svg></div>
 
   <table class="sum" id="sum"></table>
   <div class="note" id="info"></div>
@@ -280,6 +282,7 @@ function init() {
   $("logfile").addEventListener("change", loadLog);
   $("logclear").addEventListener("click", () => { state.log = null; $("logfile").value = ""; $("logstatus").textContent = ""; update(); });
   $("csv").addEventListener("click", downloadCsv);
+  for (const id of ["axS", "axD", "axW"]) $(id).addEventListener("change", () => { if (state.last) draw(); });
   window.addEventListener("resize", () => { if (state.last) draw(); });
   update();
 }
@@ -374,6 +377,7 @@ function drawChart(svgId, series, o) {
     g += `<line x1="${L}" x2="${W - R}" y1="${y(hl.v)}" y2="${y(hl.v)}" stroke="var(--axis)" stroke-dasharray="2 4"/><text x="${W - R - 2}" y="${y(hl.v) - 4}" text-anchor="end">${hl.label}</text>`;
   }
   const S = state.last;
+  g += `<clipPath id="clip_${svgId}"><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/></clipPath><g clip-path="url(#clip_${svgId})">`;
   for (const s of series) {
     if (!s.show) continue;
     let d = "", pen = false;
@@ -385,6 +389,7 @@ function drawChart(svgId, series, o) {
     }
     g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.w}" ${s.dash ? `stroke-dasharray="${s.dash}"` : ""} stroke-linejoin="round" stroke-linecap="round"/>`;
   }
+  g += "</g>";
   if (state.hover >= 0) {
     const xv = x(S.t[state.hover]);
     g += `<line x1="${xv}" x2="${xv}" y1="${T}" y2="${H - B}" stroke="var(--axis)"/>`;
@@ -451,11 +456,14 @@ function draw() {
   for (const l of list) if (l.show) for (let i = S.i0; i <= S.i1; i++) { const v = l.s[i]; if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
   lo = Math.min(lo, S.P.s0); hi = Math.max(hi, S.P.s0);
   const pad = Math.max(0.02, (hi - lo) * 0.08);
-  drawChart("chS", list, { x0, x1, y0: Math.max(0, lo - pad), y1: Math.min(1.08, hi + pad), yd: 2, ylabel: "傾き s", hlines: [{ v: S.P.s0, label: "s₀（先行研究と同じ）" }, { v: 1, label: "1（制御なし）" }] });
+  const aS = $("axS").value;
+  const sy0 = aS === "s0" ? Math.max(0, S.P.s0 - 0.05) : aS === "0" ? 0 : Math.max(0, lo - pad);
+  const sy1 = aS === "auto" ? Math.min(1.08, hi + pad) : 1.05;
+  drawChart("chS", list, { x0, x1, y0: sy0, y1: sy1, yd: 2, ylabel: "傾き s", hlines: [{ v: S.P.s0, label: "s₀（先行研究と同じ）" }, { v: 1, label: "1（制御なし）" }] });
   // |Δs|
   let dm = 0.02;
   for (const l of dss) if (l.show) for (let i = S.i0 + 1; i <= S.i1; i++) if (isFinite(l.y[i])) dm = Math.max(dm, l.y[i]);
-  drawChart("chD", dss, { x0, x1, y0: 0, y1: dm * 1.1, yd: 2, ylabel: "|Δs| / フレーム" });
+  drawChart("chD", dss, { x0, x1, y0: 0, y1: $("axD").value === "auto" ? dm * 1.1 : parseFloat($("axD").value), yd: 2, ylabel: "|Δs| / フレーム" });
   // ω
   const wl = [
     { name: "ω（窓なし）", color: "var(--c-ideal)", w: 1.4, dash: "5 4", show: state.showIdeal, y: S.curves.ideal.omega.map(Math.abs) },
@@ -464,7 +472,7 @@ function draw() {
   ];
   let wm = S.P.w0 * 1.1;
   for (const l of wl) if (l.show) for (let i = S.i0; i <= S.i1; i++) wm = Math.max(wm, l.y[i]);
-  drawChart("chW", wl, { x0, x1, y0: 0, y1: wm * 1.05, yd: 0, ylabel: "|ω| [°/秒]", hlines: [{ v: S.P.w0, label: "ω₀" }, { v: Math.max(0, S.P.w0 - (1 - S.P.s0) / Math.max(S.P.k, (1 - S.P.s0) / S.P.w0)), label: "左の節点 ω_L" }] });
+  drawChart("chW", wl, { x0, x1, y0: 0, y1: $("axW").value === "auto" ? wm * 1.05 : parseFloat($("axW").value), yd: 0, ylabel: "|ω| [°/秒]", hlines: [{ v: S.P.w0, label: "ω₀" }, { v: Math.max(0, S.P.w0 - (1 - S.P.s0) / Math.max(S.P.k, (1 - S.P.s0) / S.P.w0)), label: "左の節点 ω_L" }] });
 
   // ホバーの値
   const ho = state.hover;

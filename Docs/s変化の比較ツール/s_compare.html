@@ -8,11 +8,13 @@
 :root {
   --bg: #ffffff; --panel: #f5f6f8; --text: #1b1f27; --muted: #5b6372; --grid: #dde1e8; --axis: #8a93a3; --border: #cfd5df;
   --c-ideal: #7d8696; --c-cur: #26324d; --c-n: #1f6fe0; --c-tau: #d9730d; --c-log: #2a9d6f;
+  --ph-acc: rgba(214, 69, 80, .16); --ph-dec: rgba(130, 90, 200, .16); --ph-hold: rgba(120, 130, 150, .11); --ph-line: #8a93a3;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #14171d; --panel: #1c2028; --text: #e7eaf0; --muted: #9aa3b2; --grid: #2c323d; --axis: #6e7889; --border: #353c49;
     --c-ideal: #8d97a8; --c-cur: #dfe4ee; --c-n: #5aa2ff; --c-tau: #f5a14a; --c-log: #4cc790;
+    --ph-acc: rgba(240, 100, 110, .22); --ph-dec: rgba(160, 120, 235, .22); --ph-hold: rgba(150, 160, 180, .13);
   }
 }
 * { box-sizing: border-box; }
@@ -36,6 +38,8 @@ button:hover { border-color: var(--axis); }
 .charts { min-width: 0; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin: 4px 0 8px; }
 .legend .item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.phleg { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; margin: -2px 0 8px; font-size: 12px; color: var(--muted); }
+.phleg i { display: inline-block; width: 16px; height: 12px; border: 1px solid var(--border); vertical-align: -2px; margin-right: 5px; }
 .legend svg { width: 34px; height: 10px; }
 .legend .pick { display: inline-flex; align-items: center; gap: 6px; }
 .chartbox { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 4px 6px 2px; margin-bottom: 10px; }
@@ -112,6 +116,7 @@ table.sum th { background: var(--panel); font-weight: bold; }
 
 <section class="charts">
   <div class="legend" id="legend"></div>
+  <div class="phleg" id="phleg"></div>
 
   <div class="chartbox"><div class="title">傾き s の変化<span>横軸：時間 t [秒]　縦軸：傾き s（1 = 制御なし、s₀ = 先行研究と同じ）</span><label class="axsel">縦軸の範囲 <select id="axS"><option value="s0">s₀−0.05 〜 1.05（固定）</option><option value="0">0 〜 1.05（固定）</option><option value="auto">自動</option></select></label></div><svg class="chart" id="chS" viewBox="0 0 900 340"></svg></div>
   <div class="chartbox"><div class="title">s の 1 フレームの変化 |Δs|<span>大きいほど、頭が動いていなくても視界が飛びやすい</span><label class="axsel">縦軸の範囲 <select id="axD"><option value="0.1">0 〜 0.1（固定）</option><option value="0.2">0 〜 0.2（固定）</option><option value="0.5" selected>0 〜 0.5（固定）</option><option value="auto">自動</option></select></label></div><svg class="chart" id="chD" viewBox="0 0 900 190"></svg></div>
@@ -152,6 +157,22 @@ function omegaTrue(t, m) {
   }
   if (m.swA > 0 && m.swT > 0) w += m.swA * Math.sin(2 * Math.PI * t / m.swT);
   return w;
+}
+
+/** 基準の動きの時間割。hold = 速度維持、acc = 加速（|ω| が増える）、dec = 減速（|ω| が減る）。seg は区間の番号（0 = 初めの ω₁ の部分） */
+function motionPhases(m) {
+  const ph = []; let w = m.w1, now = m.t1;
+  if (now > 0) ph.push({ t0: 0, t1: now, kind: "hold", seg: 0 });
+  m.segs.forEach((g, i) => {
+    const ramp = Math.abs(g.w - w) / Math.max(g.a, 1e-9);
+    if (ramp > 0) ph.push({ t0: now, t1: now + ramp, kind: Math.abs(g.w) > Math.abs(w) ? "acc" : "dec", seg: i + 1 });
+    now += ramp; w = g.w;
+    const last = i === m.segs.length - 1, hold = last ? Infinity : g.t;
+    if (hold > 0) ph.push({ t0: now, t1: now + hold, kind: "hold", seg: i + 1 });
+    now += hold;
+  });
+  if (!m.segs.length) ph.push({ t0: ph.length ? m.t1 : 0, t1: Infinity, kind: "hold", seg: 0 });
+  return ph;
 }
 
 /** 合成の動き：時刻 t[] と頭の向き r[] を作る（フレームごとに、中間の時刻の角速度ぶん進む） */
@@ -243,7 +264,7 @@ const TAU_CHOICES = [0.03, 0.05, 0.1, 0.15, 0.2, 0.3];
 const $ = id => document.getElementById(id);
 const SYNTH_IDS = ["w1", "t1", "swA", "swT"];
 const MAX_SEGS = 12;
-const state = { segs: [], log: null, hover: -1, nSel: 14, tauSel: 0.1, showIdeal: true, showLog: true, last: null };
+const state = { showPhase: true, showSeg: true, segs: [], log: null, hover: -1, nSel: 14, tauSel: 0.1, showIdeal: true, showLog: true, last: null };
 
 function readParams() {
   const num = id => parseFloat($(id).value);
@@ -375,7 +396,7 @@ function update() {
     const end = t[i0] + P.dur; i1 = i0;
     while (i1 < t.length - 1 && t[i1 + 1] <= end) i1++;
   }
-  state.last = { P, t, r, vel, curves, sLog, i0, i1 };
+  state.last = { P, t, r, vel, curves, sLog, i0, i1, phases: state.log ? null : motionPhases(P.m) };
   state.hover = -1;
   buildLegend();
   draw();
@@ -408,6 +429,22 @@ function drawChart(svgId, series, o) {
     g += `<line x1="${L}" x2="${W - R}" y1="${y(hl.v)}" y2="${y(hl.v)}" stroke="var(--axis)" stroke-dasharray="2 4"/><text x="${W - R - 2}" y="${y(hl.v) - 4}" text-anchor="end">${hl.label}</text>`;
   }
   const S = state.last;
+  if (S.phases) {
+    const X0 = o.x0, X1 = o.x1, col = { acc: "var(--ph-acc)", dec: "var(--ph-dec)", hold: "var(--ph-hold)" };
+    if (state.showPhase) for (const p of S.phases) {
+      const a = Math.max(p.t0, X0), b = Math.min(p.t1, X1); if (b <= a) continue;
+      g += `<rect x="${x(a)}" y="${T}" width="${x(b) - x(a)}" height="${H - T - B}" fill="${col[p.kind]}"/>`;
+    }
+    if (state.showSeg) {
+      const seen = new Set();
+      for (const p of S.phases) {
+        if (seen.has(p.seg)) continue; seen.add(p.seg);
+        if (p.t0 < X0 - 1e-9 || p.t0 > X1) continue;
+        const xv = x(p.t0);
+        g += `<line x1="${xv}" x2="${xv}" y1="${T}" y2="${H - B}" stroke="var(--ph-line)" stroke-dasharray="3 3"/><text x="${xv + 4}" y="${T + 11}">${p.seg === 0 ? "初め" : "区間 " + p.seg}</text>`;
+      }
+    }
+  }
   g += `<clipPath id="clip_${svgId}"><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/></clipPath><g clip-path="url(#clip_${svgId})">`;
   for (const s of series) {
     if (!s.show) continue;
@@ -474,6 +511,11 @@ function buildLegend() {
   const cb = (label, key, l) => { const w = document.createElement("label"); w.className = "pick"; const c = document.createElement("input"); c.type = "checkbox"; c.checked = state[key]; c.addEventListener("change", () => { state[key] = c.checked; draw(); }); w.appendChild(c); w.appendChild(document.createTextNode(label)); return mk(l, w); };
   lg.appendChild(cb("窓なし（目安）", "showIdeal", list[0]));
   if (S.sLog) lg.appendChild(cb("記録された s", "showLog", list[4]));
+  const tg = (label, key) => { const w = document.createElement("label"); w.className = "pick"; const c = document.createElement("input"); c.type = "checkbox"; c.checked = state[key]; c.disabled = !S.phases; c.addEventListener("change", () => { state[key] = c.checked; draw(); }); w.appendChild(c); w.appendChild(document.createTextNode(label)); return w; };
+  const bg = document.createElement("span"); bg.className = "item"; bg.appendChild(document.createTextNode("背景："));
+  bg.appendChild(tg("加速・減速・維持で色分け", "showPhase")); bg.appendChild(document.createTextNode(" ")); bg.appendChild(tg("区間の区切り", "showSeg"));
+  lg.appendChild(bg);
+  $("phleg").innerHTML = S.phases && state.showPhase ? '<span><i style="background:var(--ph-acc)"></i>加速中（|ω| が増える）</span><span><i style="background:var(--ph-dec)"></i>減速中（|ω| が減る）</span><span><i style="background:var(--ph-hold)"></i>速度維持中</span>' : (S.phases ? "" : "実測ログを基準にしているときは、区間がないので色分けできません。");
 }
 
 function draw() {

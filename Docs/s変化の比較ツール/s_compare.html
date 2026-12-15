@@ -40,6 +40,12 @@ button:hover { border-color: var(--axis); }
 .legend .pick { display: inline-flex; align-items: center; gap: 6px; }
 .chartbox { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 4px 6px 2px; margin-bottom: 10px; }
 .chartbox .title { font-weight: bold; font-size: 13px; padding: 4px 8px 0; }
+table#segTable { border-collapse: collapse; width: 100%; margin-top: 4px; }
+#segTable th { font-weight: normal; font-size: 12px; color: var(--muted); text-align: center; padding: 0 2px; }
+#segTable td { padding: 2px; }
+#segTable td:first-child { white-space: nowrap; color: var(--muted); }
+#segTable input { padding: 2px 4px; }
+#segTable button { padding: 1px 7px; }
 .axsel { float: right; font-size: 12px; color: var(--muted); font-weight: normal; }
 .axsel select { width: auto; padding: 1px 4px; font-size: 12px; }
 .chartbox .title span { font-weight: normal; color: var(--muted); font-size: 12px; margin-left: 8px; }
@@ -79,14 +85,11 @@ table.sum th { background: var(--panel); font-weight: bold; }
 
   <div id="synthBox">
     <h2>基準の動き（角速度の組み立て）</h2>
-    <div class="hint">ω₁ のまま t₁ 秒 → 角加速度 α₁ で ω₂ へ → t₂ 秒 → 角加速度 α₂ で ω₃ へ。以降は ω₃。</div>
+    <div class="hint">初めの角速度 ω₁ で t₁ 秒すすんだあと、区間を順に進みます。各区間は「角加速度 α で ω に変え、そのあと T 秒そのまま」です。最後の区間の ω は、そのあとずっと続きます。</div>
     <div class="row"><label for="w1">初めの角速度 ω₁ <span class="unit">[°/秒]</span></label><input id="w1" type="number" step="5"></div>
     <div class="row"><label for="t1">ω₁ のままの時間 t₁ <span class="unit">[秒]</span></label><input id="t1" type="number" step="0.1" min="0"></div>
-    <div class="row"><label for="a1">角加速度 α₁ <span class="unit">[°/秒²]</span></label><input id="a1" type="number" step="50" min="1"></div>
-    <div class="row"><label for="w2">到達する角速度 ω₂ <span class="unit">[°/秒]</span></label><input id="w2" type="number" step="5"></div>
-    <div class="row"><label for="t2">ω₂ のままの時間 t₂ <span class="unit">[秒]</span></label><input id="t2" type="number" step="0.1" min="0"></div>
-    <div class="row"><label for="a2">角加速度 α₂ <span class="unit">[°/秒²]</span></label><input id="a2" type="number" step="50" min="1"></div>
-    <div class="row"><label for="w3">最後の角速度 ω₃ <span class="unit">[°/秒]</span></label><input id="w3" type="number" step="5"></div>
+    <table id="segTable"><thead><tr><th></th><th>到達 ω<br><span class="unit">[°/秒]</span></th><th>角加速度 α<br><span class="unit">[°/秒²]</span></th><th>そのまま T<br><span class="unit">[秒]</span></th><th></th></tr></thead><tbody id="segBody"></tbody></table>
+    <div style="margin:4px 0 6px"><button id="segAdd" type="button">＋ 区間を足す</button></div>
     <div class="row"><label for="swA">揺らぎの振幅 A <span class="unit">[°/秒]</span></label><input id="swA" type="number" step="1" min="0"></div>
     <div class="row"><label for="swT">揺らぎの周期 <span class="unit">[秒]</span></label><input id="swT" type="number" step="0.1" min="0.1"></div>
     <div class="row"><label for="r0">開始時の向き r₀ <span class="unit">[°]</span></label><input id="r0" type="number" step="5"></div>
@@ -136,25 +139,15 @@ function slopeFromOmega(omega, w0, s0, k) {
   return Math.min(1, s0 - kk * (a - w0));
 }
 
-/** 角速度の合成。ω₁ → (α₁) → ω₂ → (α₂) → ω₃、＋ 揺らぎ */
+/** 角速度の合成。ω₁ で t₁ 秒 → 各区間（角加速度 α で ω に変える → T 秒そのまま）→ 最後の ω がずっと続く、＋ 揺らぎ */
 function omegaTrue(t, m) {
-  let w;
-  if (t < m.t1) {
-    w = m.w1;
-  } else {
-    const d = t - m.t1;
-    const dur1 = Math.abs(m.w2 - m.w1) / Math.max(m.a1, 1e-9);
-    if (d < dur1) {
-      w = m.w1 + Math.sign(m.w2 - m.w1) * m.a1 * d;
-    } else {
-      const d2 = d - dur1;
-      if (d2 < m.t2) {
-        w = m.w2;
-      } else {
-        const d3 = d2 - m.t2;
-        const dur2 = Math.abs(m.w3 - m.w2) / Math.max(m.a2, 1e-9);
-        w = d3 < dur2 ? m.w2 + Math.sign(m.w3 - m.w2) * m.a2 * d3 : m.w3;
-      }
+  let w = m.w1, now = m.t1; // now = いまの区間が始まる時刻
+  if (t >= now) {
+    for (let i = 0; i < m.segs.length; i++) {
+      const g = m.segs[i], ramp = Math.abs(g.w - w) / Math.max(g.a, 1e-9);
+      if (t < now + ramp) { w = w + Math.sign(g.w - w) * g.a * (t - now); break; }
+      now += ramp; w = g.w;
+      if (i < m.segs.length - 1) { if (t < now + g.t) break; now += g.t; }
     }
   }
   if (m.swA > 0 && m.swT > 0) w += m.swA * Math.sin(2 * Math.PI * t / m.swT);
@@ -219,23 +212,25 @@ function slopeCurve(P, vel, t, N, tau) {
 // =====================================================================
 const PRESETS = [
   { name: "見回す（ふつうに加速して止まる）", note: "0 → 90°/秒 を α = 300 で加速し、1 秒そのあと同じ α で止まる。",
-    m: { w1: 0, t1: 0.5, a1: 300, w2: 90, t2: 1.0, a2: 300, w3: 0, swA: 0, swT: 1 }, dur: 5 },
+    m: { w1: 0, t1: 0.5, segs: [{ w: 90, a: 300, t: 1.0 }, { w: 0, a: 300, t: 0 }], swA: 0, swT: 1 }, dur: 5 },
   { name: "急発進（止まっている状態から一気に回す）", note: "0 → 150°/秒 を α = 2000 で加速。ω が標準角速度 ω₀ を一気に超える。",
-    m: { w1: 0, t1: 0.5, a1: 2000, w2: 150, t2: 1.5, a2: 300, w3: 0, swA: 0, swT: 1 }, dur: 5 },
+    m: { w1: 0, t1: 0.5, segs: [{ w: 150, a: 2000, t: 1.5 }, { w: 0, a: 300, t: 0 }], swA: 0, swT: 1 }, dur: 5 },
   { name: "急停止（速く回してから急に止める）", note: "150°/秒 で回していて、α = 2000 で止める。s が一気に 1 に近づく。",
-    m: { w1: 150, t1: 0.7, a1: 2000, w2: 0, t2: 2.0, a2: 300, w3: 0, swA: 0, swT: 1 }, dur: 4 },
+    m: { w1: 150, t1: 0.7, segs: [{ w: 0, a: 2000, t: 0 }], swA: 0, swT: 1 }, dur: 4 },
   { name: "急停止して、すぐまた急に回す", note: "120°/秒 → 停止（α = 2000）→ 0.4 秒休む → また 120°/秒（α = 2000）。",
-    m: { w1: 120, t1: 0.5, a1: 2000, w2: 0, t2: 0.4, a2: 2000, w3: 120, swA: 0, swT: 1 }, dur: 4 },
+    m: { w1: 120, t1: 0.5, segs: [{ w: 0, a: 2000, t: 0.4 }, { w: 120, a: 2000, t: 0 }], swA: 0, swT: 1 }, dur: 4 },
   { name: "ゆっくり加速（α = 50）", note: "0 → 90°/秒 を α = 50 で加速（1.8 秒かけて）。",
-    m: { w1: 0, t1: 0.5, a1: 50, w2: 90, t2: 1.0, a2: 50, w3: 0, swA: 0, swT: 1 }, dur: 8 },
+    m: { w1: 0, t1: 0.5, segs: [{ w: 90, a: 50, t: 1.0 }, { w: 0, a: 50, t: 0 }], swA: 0, swT: 1 }, dur: 8 },
   { name: "定速（ω₀ = 45°/秒 ちょうど）", note: "ずっと 45°/秒。s = s₀ のまま変わらないはず。",
-    m: { w1: 45, t1: 0, a1: 300, w2: 45, t2: 0, a2: 300, w3: 45, swA: 0, swT: 1 }, dur: 4 },
+    m: { w1: 45, t1: 0, segs: [], swA: 0, swT: 1 }, dur: 4 },
   { name: "ω₀ 付近でゆらぐ（45 ± 15°/秒、周期 1 秒）", note: "s の折れ点（ω₀ と左の節点）をまたいで ω がゆらぐ。s がいちばん敏感になる場所。",
-    m: { w1: 45, t1: 0, a1: 300, w2: 45, t2: 0, a2: 300, w3: 45, swA: 15, swT: 1 }, dur: 5 },
+    m: { w1: 45, t1: 0, segs: [], swA: 15, swT: 1 }, dur: 5 },
   { name: "低速でゆらぐ（20 ± 10°/秒、周期 0.8 秒）", note: "ゆっくり回しながら手が揺れる。k が小さいと s がゆるやかに揺れ、大きいと左の節点付近で 1 に張り付く。",
-    m: { w1: 20, t1: 0, a1: 300, w2: 20, t2: 0, a2: 300, w3: 20, swA: 10, swT: 0.8 }, dur: 5 },
+    m: { w1: 20, t1: 0, segs: [], swA: 10, swT: 0.8 }, dur: 5 },
   { name: "手の揺れだけ（止まっていて ±8°/秒、周期 0.5 秒）", note: "ほぼ止まっているときの細かい揺れ。s が 1 の近くで揺れるか確かめる。",
-    m: { w1: 0, t1: 0, a1: 300, w2: 0, t2: 0, a2: 300, w3: 0, swA: 8, swT: 0.5 }, dur: 4 },
+    m: { w1: 0, t1: 0, segs: [], swA: 8, swT: 0.5 }, dur: 4 },
+  { name: "段階的に加速して止まる（区間 4 つ）", note: "0 → 30 → 60 → 120°/秒 と段階的に上げ、α = 1500 で止める。区間を足したり減らしたりする例。",
+    m: { w1: 0, t1: 0.4, segs: [{ w: 30, a: 300, t: 0.4 }, { w: 60, a: 300, t: 0.4 }, { w: 120, a: 600, t: 0.6 }, { w: 0, a: 1500, t: 0 }], swA: 0, swT: 1 }, dur: 5 },
   { name: "自分で決める（いまの値のまま）", note: "左の欄の値を自由に変えてください。", m: null, dur: null },
 ];
 const DEFAULTS = { k: 0.02, s0: 0.55, w0: 45, hz: 72, r0: 0, dir: 1, dur: 5 };
@@ -246,22 +241,43 @@ const TAU_CHOICES = [0.03, 0.05, 0.1, 0.15, 0.2, 0.3];
 //  画面
 // =====================================================================
 const $ = id => document.getElementById(id);
-const SYNTH_IDS = ["w1", "t1", "a1", "w2", "t2", "a2", "w3", "swA", "swT"];
-const state = { log: null, hover: -1, nSel: 14, tauSel: 0.1, showIdeal: true, showLog: true, last: null };
+const SYNTH_IDS = ["w1", "t1", "swA", "swT"];
+const MAX_SEGS = 12;
+const state = { segs: [], log: null, hover: -1, nSel: 14, tauSel: 0.1, showIdeal: true, showLog: true, last: null };
 
 function readParams() {
   const num = id => parseFloat($(id).value);
   return {
     k: num("k"), s0: num("s0"), w0: num("w0"), hz: num("hz"), r0: num("r0"), dir: parseInt($("dir").value, 10), dur: num("dur"),
-    m: { w1: num("w1"), t1: num("t1"), a1: num("a1"), w2: num("w2"), t2: num("t2"), a2: num("a2"), w3: num("w3"), swA: num("swA"), swT: num("swT"), r0: num("r0"), dir: parseInt($("dir").value, 10) },
+    m: { w1: num("w1"), t1: num("t1"), segs: state.segs.map(g => ({ w: g.w, a: g.a, t: g.t })), swA: num("swA"), swT: num("swT"), r0: num("r0"), dir: parseInt($("dir").value, 10) },
   };
 }
+
+/** 区間の表を作り直す（区間を足す・消す・プリセットを選んだときだけ。入力中は作り直さない） */
+function renderSegs() {
+  const body = $("segBody"); body.innerHTML = "";
+  state.segs.forEach((g, i) => {
+    const last = i === state.segs.length - 1;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>区間 ${i + 1}</td>
+      <td><input type="number" step="5" data-i="${i}" data-f="w" value="${g.w}"></td>
+      <td><input type="number" step="50" min="1" data-i="${i}" data-f="a" value="${g.a}"></td>
+      <td><input type="number" step="0.1" min="0" data-i="${i}" data-f="t" value="${g.t}" ${last ? "disabled title=\"最後の区間は、そのあとずっと続きます\"" : ""}></td>
+      <td><button type="button" data-del="${i}" title="この区間を消す">✕</button></td>`;
+    body.appendChild(tr);
+  });
+  $("segAdd").disabled = state.segs.length >= MAX_SEGS;
+}
+
+function segsChanged() { $("preset").value = PRESETS.length - 1; update(); }
 
 function setPreset(i) {
   const p = PRESETS[i];
   $("presetNote").textContent = p.note;
   if (p.m) {
     for (const id of SYNTH_IDS) $(id).value = p.m[id];
+    state.segs = p.m.segs.map(g => ({ ...g }));
+    renderSegs();
     $("dur").value = p.dur;
   }
   update();
@@ -279,6 +295,21 @@ function init() {
     $(id).addEventListener("input", () => { if (SYNTH_IDS.includes(id) || id === "dur") sel.value = PRESETS.length - 1; update(); });
     $(id).addEventListener("change", update);
   }
+  $("segBody").addEventListener("input", ev => {
+    const e = ev.target; if (!e.dataset || e.dataset.f === undefined) return;
+    const v = parseFloat(e.value); if (!isFinite(v)) return;
+    state.segs[+e.dataset.i][e.dataset.f] = v; segsChanged();
+  });
+  $("segBody").addEventListener("click", ev => {
+    const b = ev.target.closest("button[data-del]"); if (!b) return;
+    state.segs.splice(+b.dataset.del, 1); renderSegs(); segsChanged();
+  });
+  $("segAdd").addEventListener("click", () => {
+    const g = state.segs[state.segs.length - 1];
+    state.segs.push({ w: g ? g.w : parseFloat($("w1").value) || 0, a: g ? g.a : 300, t: 0.5 });
+    if (g && g.t === 0) g.t = 0.5; // いままでの最後の区間は、次の区間が来るので「そのまま」の時間が要る
+    renderSegs(); segsChanged();
+  });
   $("logfile").addEventListener("change", loadLog);
   $("logclear").addEventListener("click", () => { state.log = null; $("logfile").value = ""; $("logstatus").textContent = ""; update(); });
   $("csv").addEventListener("click", downloadCsv);

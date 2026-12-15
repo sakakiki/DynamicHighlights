@@ -177,10 +177,11 @@ namespace DynamicHighlights.Core
         {
             var frames = new List<SamplingFrame>(recording.Time.Count);
             var estimator = new AngularVelocityEstimator(settings.FrameCount);
+            SlopeSmoother smoother = ReversalSampling.MakeSmoother(condition);
             for (int n = 0; n < recording.Time.Count; n++)
             {
                 SamplingFrame frame = ReversalSampling.ComputeFrame(
-                    settings, condition, estimator, recording.Time[n], recording.R[n], recording.Phi);
+                    settings, condition, estimator, recording.Time[n], recording.R[n], recording.Phi, smoother);
                 frame.Evaluated = n >= settings.LeadInFrames && !AffectedByLateFrame(recording, n, settings.FrameCount);
                 if (n > 0)
                 {

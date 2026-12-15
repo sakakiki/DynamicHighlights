@@ -110,6 +110,18 @@ namespace DynamicHighlights
         public float Slope { get; private set; } = 1f;
 
         /// <summary>
+        /// ω から決めた「目標の」傾き s*（滑らかにする前の値）。
+        /// 設定の slopeSmoothingSeconds が 0 のとき、または動的制御でないときは Slope と同じです。
+        /// </summary>
+        public float SlopeTarget { get; private set; } = 1f;
+
+        // s の変化を滑らかにする計算機（動的制御で slopeSmoothingSeconds > 0 のときだけ持つ）
+        private SlopeSmoother _slopeSmoother;
+
+        /// <summary>いま s の平滑化に使っている時定数 τ [秒]（平滑化していないときは 0）。ログに書く。</summary>
+        public float SmoothingSecondsInUse => _slopeSmoother != null ? _slopeSmoother.TimeConstant : 0f;
+
+        /// <summary>
         /// 試行ごとに見どころ方向 φ を変えるための上書き値 [度]（符号つき。左なら負）。
         /// <para>
         /// null なら設定ファイルの φ（highlightDirection）を使います。
@@ -296,6 +308,7 @@ namespace DynamicHighlights
                 OmegaUnityTime = 0f;
                 _lastUnitySampleTime = double.NegativeInfinity;
                 _lastSampleTime = double.NegativeInfinity; // 次のフレームは必ず角速度の計算機に記録する
+                _slopeSmoother?.Reset(); // s の平滑化も、次のフレームの目標にそのまま合わせて始め直す
                 _needsRecenter = false;
             }
 
@@ -322,6 +335,7 @@ namespace DynamicHighlights
                     _estimator.Reset();
                     Omega = 0f;
                     _lastSampleTime = double.NegativeInfinity;
+                    _slopeSmoother?.Reset(); // 時刻の基準が変わるので、s の平滑化も始め直す
                     UsesDisplayTime = useDisplayTime;
                 }
 
@@ -361,7 +375,9 @@ namespace DynamicHighlights
 
                 // ---- ④ 傾き s を決める ----
                 // ω が同じでも、一時停止中に条件を切り替えたときに s が変わるように、毎フレーム計算し直す
-                Slope = ComputeSlope(Omega);
+                SlopeTarget = ComputeSlope(Omega);
+                // 動的制御で slopeSmoothingSeconds > 0 のときだけ、s の変化を滑らかにする（それ以外は SlopeTarget のまま）
+                Slope = SmoothSlope(SlopeTarget);
             }
 
             // ---- ⑤ 仮想視線方向 v を求める ----
@@ -374,6 +390,27 @@ namespace DynamicHighlights
             // クォータニオン同士の掛け算 A * B は「B の回転をしてから A の回転をする」という意味。
             float yawCorrection = VirtualYaw - r - _startYawRaw;
             viewCamera.localRotation = Quaternion.AngleAxis(yawCorrection, Vector3.up) * rawRotation;
+        }
+
+        /// <summary>
+        /// 動的制御のとき、設定の時定数 τ（slopeSmoothingSeconds）で s の変化を滑らかにします（Core/SlopeSmoother.cs）。
+        /// τ = 0 や動的制御以外のときは、平滑化せずに目標をそのまま返します。
+        /// 平滑化の時刻には、ω を求めたときの時刻（OmegaTime）を使います（r・ω と同じ時計）。
+        /// </summary>
+        private float SmoothSlope(float target)
+        {
+            float tau = config.slopeSmoothingSeconds;
+            if (condition != ViewingCondition.DynamicControl || tau <= 0f)
+            {
+                _slopeSmoother = null; // 次に使うときは、目標に合わせて始め直す
+                return target;
+            }
+
+            if (_slopeSmoother == null || !Mathf.Approximately(_slopeSmoother.TimeConstant, tau))
+            {
+                _slopeSmoother = new SlopeSmoother(tau);
+            }
+            return _slopeSmoother.Step(target, OmegaTime);
         }
 
         /// <summary>

@@ -117,7 +117,7 @@ namespace DynamicHighlights
             // 1行目：列の名前（ヘッダー）
             _frameWriter.WriteLine(
                 "frame,trial_time_s,r_deg,v_deg,offset_deg,omega_deg_per_s,s,c,influence_k,width_reference,pitch_deg,gaze_target," +
-                "time_base,omega_time_s,omega_unity_time_deg_per_s,refresh_hz");
+                "time_base,omega_time_s,omega_unity_time_deg_per_s,refresh_hz,s_target,slope_smoothing_s");
         }
 
         /// <summary>ファイル名に使う、パターンの短い名前</summary>
@@ -143,7 +143,7 @@ namespace DynamicHighlights
             // string.Format で、値をカンマ区切りの1行にまとめます。{0} {1} … に順番に値が入ります。
             // F3 は「小数点以下3桁」、F4 は「4桁」という書式です。
             _frameWriter.WriteLine(string.Format(Invariant,
-                "{0},{1:F4},{2:F3},{3:F3},{4:F3},{5:F3},{6:F4},{7:F4},{8},{9},{10:F3},{11},{12},{13:F5},{14:F3},{15}",
+                "{0},{1:F4},{2:F3},{3:F3},{4:F3},{5:F3},{6:F4},{7:F4},{8},{9},{10:F3},{11},{12},{13:F5},{14:F3},{15},{16:F4},{17:F3}",
                 Time.frameCount,
                 trialTime,
                 controller.RealYaw,
@@ -160,7 +160,10 @@ namespace DynamicHighlights
                 controller.UsesDisplayTime ? "display" : "unity",
                 controller.OmegaTime,
                 controller.OmegaUnityTime,
-                XRFrameStats.TryGetRefreshRate(out float refresh) ? refresh.ToString("F4", Invariant) : ""));
+                XRFrameStats.TryGetRefreshRate(out float refresh) ? refresh.ToString("F4", Invariant) : "",
+                // 傾き s の平滑化（2026-12-15）：滑らかにする前の目標の s と、そのときの時定数 τ（0 なら平滑化なし）
+                controller.SlopeTarget,
+                controller.SmoothingSecondsInUse));
         }
 
         /// <summary>

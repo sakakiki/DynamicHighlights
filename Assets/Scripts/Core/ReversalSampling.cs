@@ -77,6 +77,17 @@ namespace DynamicHighlights.Core
         public bool Dynamic;             // true：動的制御（s が ω で変わる）、false：先行研究（s = s₀ で一定）
         public float Influence;          // 影響度 k（動的制御のときだけ使う）
         public WidthReference Width;     // 幅を v と r のどちらで固定するか（動的制御のときだけ使う）
+        /// <summary>傾き s の変化を滑らかにする時定数 τ [秒]（動的制御のときだけ使う。0 なら滑らかにしない）</summary>
+        public float SlopeSmoothingSeconds;
+
+        /// <summary>同じ条件で、s の変化を時定数 τ で滑らかにしたものを返します（τ = 0 なら元と同じ）。</summary>
+        public SamplingCondition WithSmoothing(float seconds)
+        {
+            SamplingCondition copy = this;
+            copy.SlopeSmoothingSeconds = Math.Max(0f, seconds);
+            if (copy.SlopeSmoothingSeconds > 0f && Dynamic) copy.Name = Name + $"＋s 平滑 τ={seconds:0.###}s";
+            return copy;
+        }
 
         /// <summary>先行研究の条件（s = s₀ で一定、幅 = w）を作ります。</summary>
         public static SamplingCondition Fixed()
@@ -323,7 +334,7 @@ namespace DynamicHighlights.Core
         /// 機械的なサンプリング（Simulate）と、実測の頭の動きの再生（ReplaySampling）の両方がこれを使います。
         /// </summary>
         public static SamplingFrame ComputeFrame(SamplingSettings settings, SamplingCondition condition,
-            AngularVelocityEstimator estimator, double time, float r, float phi)
+            AngularVelocityEstimator estimator, double time, float r, float phi, SlopeSmoother smoother = null)
         {
             // ① 角速度（直近 N フレームの単純平均）
             estimator.AddSample(time, r);
@@ -334,7 +345,9 @@ namespace DynamicHighlights.Core
             if (condition.Dynamic)
             {
                 s = HighlightMapping.SlopeFromOmega(omega, settings.StandardOmega, settings.ReferenceSlope, condition.Influence);
-                width = HighlightMapping.EffectiveWidth(condition.Width, settings.Width, settings.ReferenceSlope, s);
+                // s の変化を滑らかにする条件のとき（本番の GazeDirectionController.SmoothSlope と同じ）
+                if (smoother != null) s = smoother.Step(s, time);
+                width =HighlightMapping.EffectiveWidth(condition.Width, settings.Width, settings.ReferenceSlope, s);
             }
             else
             {
@@ -345,6 +358,14 @@ namespace DynamicHighlights.Core
             // ④ 視界の向き
             float v = HighlightMapping.MapAbsolute(r, phi, width, s, settings.BezierLength);
             return new SamplingFrame { Time = time, R = r, Omega = omega, S = s, V = v };
+        }
+
+        /// <summary>条件が「動的制御で s を滑らかにする」ときだけ、平滑化の計算機を作ります（それ以外は null）。</summary>
+        public static SlopeSmoother MakeSmoother(SamplingCondition condition)
+        {
+            return condition.Dynamic && condition.SlopeSmoothingSeconds > 0f
+                ? new SlopeSmoother(condition.SlopeSmoothingSeconds)
+                : null;
         }
 
         /// <summary>
@@ -359,6 +380,7 @@ namespace DynamicHighlights.Core
         {
             var frames = new List<SamplingFrame>();
             var estimator = new AngularVelocityEstimator(settings.FrameCount);
+            SlopeSmoother smoother = MakeSmoother(condition);
             double dt = settings.TimeStep;
             double end = settings.LeadIn + motion.Duration;
 
@@ -370,7 +392,7 @@ namespace DynamicHighlights.Core
                 double tau = t - settings.LeadIn; // 領域に入った時刻を 0 とした時刻
                 float r = motion.PositionAt(tau);
 
-                SamplingFrame frame = ComputeFrame(settings, condition, estimator, t, r, settings.Phi);
+                SamplingFrame frame = ComputeFrame(settings, condition, estimator, t, r, settings.Phi, smoother);
                 // 領域に入った後のフレームだけ数える（入った瞬間のフレームの変化は助走の続きなので数えない）
                 frame.Evaluated = tau > 1e-9;
                 if (n > 0)

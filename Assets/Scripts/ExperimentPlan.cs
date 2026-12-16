@@ -104,6 +104,11 @@ namespace DynamicHighlights
         /// <summary>角速度の影響度 k（動的制御のときだけ値がある。null ならそれ以外）</summary>
         public float? Influence;
 
+        /// <summary>
+        /// s の変化の速さの上限 L [1/秒]（線形モデルの比較の試行だけ値がある。負なら無制限。null なら比較の試行ではない）
+        /// </summary>
+        public float? RateLimit;
+
         /// <summary>見どころ範囲の幅を v と r のどちらで固定するか。試行を作ったときの設定が入る</summary>
         public WidthReference WidthReference;
 
@@ -407,6 +412,15 @@ namespace DynamicHighlights
         public static string DescribeSide(int side)
         {
             return side >= 0 ? "右" : "左";
+        }
+
+        /// <summary>
+        /// 実験者が口頭で「何を見るか」を伝えるための、被験者向けの短い呼び方を返します（例：右の円柱、左の青い箱）。
+        /// 見どころの鑑賞では円柱（黄色い筒）、手前・奥の鑑賞では青い箱です。
+        /// </summary>
+        public static string DescribeSpokenTarget(PlannedTrial trial)
+        {
+            return $"{DescribeSide(trial.Side)}の{(trial.HasObject ? "青い箱" : "円柱")}";
         }
 
         /// <summary>向きを CSV 用の1文字で返します（+1 → R、−1 → L）。</summary>

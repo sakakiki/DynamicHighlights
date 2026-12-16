@@ -41,6 +41,7 @@
 //   ・HeadPoseSource       … HMD の向きを読む
 //   ・HighlightMapping     … 数式（スライド4・5・7）
 //   ・AngularVelocityEstimator … 角速度 ω の推定
+//   ・SlopeSmoother / SlopeRateLimiter … s の変化を滑らかにする（τ）／速さに上限をつける（L）
 //   ・ExperimentFlow       … 条件の切り替え（SetCondition）とリセンター（Recenter）を呼ぶ
 //   ・ExperimentLogger / DebugHud … RealYaw, VirtualYaw, Omega, Slope などを読む
 // =====================================================================
@@ -120,6 +121,24 @@ namespace DynamicHighlights
 
         /// <summary>いま s の平滑化に使っている時定数 τ [秒]（平滑化していないときは 0）。ログに書く。</summary>
         public float SmoothingSecondsInUse => _slopeSmoother != null ? _slopeSmoother.TimeConstant : 0f;
+
+        // s の変化の速さの上限をかける計算機（動的制御で上限があるときだけ持つ）
+        private SlopeRateLimiter _rateLimiter;
+
+        /// <summary>
+        /// 試行ごとに「s の変化の速さの上限 L」[1/秒] を決める値（線形モデル。Core/SlopeRateLimiter.cs）。
+        /// null または 0 以下なら上限なしです。「線形の上限 L 候補値評価モード」の試行で使います。
+        /// </summary>
+        public float? RateLimitOverride { get; set; }
+
+        /// <summary>いま s にかけている変化の速さの上限 L [1/秒]（上限をかけていないときは 0）。ログに書く。</summary>
+        public float RateLimitInUse => _rateLimiter != null ? _rateLimiter.RatePerSecond : 0f;
+
+        /// <summary>
+        /// 設定の時定数 τ（slopeSmoothingSeconds）を一時的に変えるための上書き値 [秒]。null なら設定の値。
+        /// L の比較の試行では 0 にして、L だけの違いになるようにします。
+        /// </summary>
+        public float? SmoothingOverride { get; set; }
 
         /// <summary>
         /// 試行ごとに見どころ方向 φ を変えるための上書き値 [度]（符号つき。左なら負）。
@@ -309,6 +328,7 @@ namespace DynamicHighlights
                 _lastUnitySampleTime = double.NegativeInfinity;
                 _lastSampleTime = double.NegativeInfinity; // 次のフレームは必ず角速度の計算機に記録する
                 _slopeSmoother?.Reset(); // s の平滑化も、次のフレームの目標にそのまま合わせて始め直す
+                _rateLimiter?.Reset();
                 _needsRecenter = false;
             }
 
@@ -336,6 +356,7 @@ namespace DynamicHighlights
                     Omega = 0f;
                     _lastSampleTime = double.NegativeInfinity;
                     _slopeSmoother?.Reset(); // 時刻の基準が変わるので、s の平滑化も始め直す
+                    _rateLimiter?.Reset();
                     UsesDisplayTime = useDisplayTime;
                 }
 
@@ -377,7 +398,8 @@ namespace DynamicHighlights
                 // ω が同じでも、一時停止中に条件を切り替えたときに s が変わるように、毎フレーム計算し直す
                 SlopeTarget = ComputeSlope(Omega);
                 // 動的制御で slopeSmoothingSeconds > 0 のときだけ、s の変化を滑らかにする（それ以外は SlopeTarget のまま）
-                Slope = SmoothSlope(SlopeTarget);
+                // 上限 L があるとき（L の比較の試行）は、s の変化の速さも抑える
+                Slope = LimitSlope(SmoothSlope(SlopeTarget));
             }
 
             // ---- ⑤ 仮想視線方向 v を求める ----
@@ -399,7 +421,7 @@ namespace DynamicHighlights
         /// </summary>
         private float SmoothSlope(float target)
         {
-            float tau = config.slopeSmoothingSeconds;
+            float tau = SmoothingOverride ?? config.slopeSmoothingSeconds;
             if (condition != ViewingCondition.DynamicControl || tau <= 0f)
             {
                 _slopeSmoother = null; // 次に使うときは、目標に合わせて始め直す
@@ -411,6 +433,25 @@ namespace DynamicHighlights
                 _slopeSmoother = new SlopeSmoother(tau);
             }
             return _slopeSmoother.Step(target, OmegaTime);
+        }
+
+        /// <summary>
+        /// 動的制御で上限 L（RateLimitOverride）があるとき、s の変化の速さを L までにします（Core/SlopeRateLimiter.cs）。
+        /// </summary>
+        private float LimitSlope(float target)
+        {
+            float rate = RateLimitOverride ?? 0f;
+            if (condition != ViewingCondition.DynamicControl || rate <= 0f)
+            {
+                _rateLimiter = null; // 次に使うときは、目標に合わせて始め直す
+                return target;
+            }
+
+            if (_rateLimiter == null || !Mathf.Approximately(_rateLimiter.RatePerSecond, rate))
+            {
+                _rateLimiter = new SlopeRateLimiter(rate);
+            }
+            return _rateLimiter.Step(target, OmegaTime);
         }
 
         /// <summary>

@@ -89,7 +89,15 @@ namespace DynamicHighlights
         [Tooltip("評価モードで試す「角速度の影響度 k」の候補の一覧（どれも (1 − s_ref)/ω_std 以上）。\n初期値は予備実験の粗い3段階で、左の節点（制御なしになる角速度）が 0, 22.5, 33.75°/秒 になる値です（ω_std=45 のとき）。\n本実験では、予備実験で良さそうだった値の周辺を細かく調べます。")]
         public float[] candidateInfluences = { 0.01f, 0.02f, 0.04f };
 
-        [Tooltip("候補を何周評価するか。1周の中では同じ候補は2回出ません。")]
+        [Tooltip("「線形の上限 L 候補値評価モード」で試す、傾き s の変化の速さの上限 L [1/秒] の一覧。\n" +
+                 "s は 1 秒あたり L までしか変わりません（L=3 なら、72Hz で 1 フレーム 0.042 まで。0.45 の変化に 0.15 秒）。\n" +
+                 "小さいほど飛びは小さく、遅れは大きくなります。負の値は「無制限」（いままでの動的制御）です。0 は使えません。")]
+        public float[] candidateRateLimits = { 1.5f, 3f, -1f };
+
+        [Tooltip("L の候補を比べるときに固定する、角速度の影響度 k（(1 − s_ref)/ω_std 以上）。")]
+        public float rateLimitInfluence = 0.02f;
+
+        [Tooltip("候補を何周評価するか（k の比較と L の比較の両方で使います）。1周の中では同じ候補は2回出ません。")]
         [Range(1, 5)]
         public int candidateRounds = 2;
 
@@ -198,7 +206,9 @@ namespace DynamicHighlights
                 return false;
             }
             if (!AreValidInfluences(experimentInfluences, "本番で使う影響度", MinInfluence, out message) ||
-                !AreValidInfluences(candidateInfluences, "候補の影響度", MinInfluence, out message))
+                !AreValidInfluences(candidateInfluences, "候補の影響度", MinInfluence, out message) ||
+                !AreValidInfluences(new[] { rateLimitInfluence }, "L の比較で固定する影響度", MinInfluence, out message) ||
+                !AreValidRateLimits(candidateRateLimits, out message))
             {
                 return false;
             }
@@ -282,6 +292,39 @@ namespace DynamicHighlights
                     if (Mathf.Approximately(values[i], values[j]))
                     {
                         message = $"{name}に同じ値（{values[i]}）が2回あります。";
+                        return false;
+                    }
+                }
+            }
+            message = string.Empty;
+            return true;
+        }
+
+        /// <summary>
+        /// L の候補の一覧が正しいか（空でなく、0 がなく、重複がないか）を調べます。負の値はどれも「無制限」なので、1つまでです。
+        /// </summary>
+        private static bool AreValidRateLimits(float[] values, out string message)
+        {
+            if (values == null || values.Length == 0)
+            {
+                message = "L の候補の一覧が空です。1つ以上入れてください。";
+                return false;
+            }
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (values[i] == 0f)
+                {
+                    message = "L の候補に 0 は使えません（s が動かなくなります）。上限をつけないときは負の値を入れてください。";
+                    return false;
+                }
+                for (int j = i + 1; j < values.Length; j++)
+                {
+                    bool bothUnlimited = values[i] < 0f && values[j] < 0f;
+                    if (bothUnlimited || Mathf.Approximately(values[i], values[j]))
+                    {
+                        message = bothUnlimited
+                            ? "L の候補に負の値（無制限）が2つあります。1つにしてください。"
+                            : $"L の候補に同じ値（{values[i]}）が2回あります。";
                         return false;
                     }
                 }

@@ -89,6 +89,9 @@ namespace DynamicHighlights
         [Tooltip("影響度候補値評価モード")]
         public CandidateEvaluationMode candidateMode;
 
+        [Tooltip("線形の上限 L 候補値評価モード（無ければ実行時に自動で追加します）")]
+        public RateLimitEvaluationMode rateLimitMode;
+
         [Tooltip("頭の動きの計測モード（標準角速度 ω_std と角加速度 α）")]
         public HeadMotionMeasurementMode measurementMode;
 
@@ -113,7 +116,7 @@ namespace DynamicHighlights
         /// <summary>動いている追加モード（無ければ null）</summary>
         public ExperimentModeBase ActiveMode => Modes.FirstOrDefault(m => m != null && m.IsActive);
 
-        private IEnumerable<ExperimentModeBase> Modes => new ExperimentModeBase[] { candidateMode, measurementMode };
+        private IEnumerable<ExperimentModeBase> Modes => new ExperimentModeBase[] { candidateMode, rateLimitMode, measurementMode };
 
         private List<PlannedTrial> _trials = new List<PlannedTrial>(); // この被験者の試行の一覧
         private int _trialIndex;      // いま何番目の試行か（0 から数える）
@@ -124,6 +127,16 @@ namespace DynamicHighlights
         // =================================================================
         // Unity が自動で呼ぶ関数
         // =================================================================
+
+        private void Awake()
+        {
+            // L の比較モードを足す前に作ったシーンでも使えるように、無ければここで追加する
+            if (rateLimitMode == null)
+            {
+                rateLimitMode = gameObject.AddComponent<RateLimitEvaluationMode>();
+                rateLimitMode.flow = this;
+            }
+        }
 
         private void Start()
         {
@@ -321,6 +334,8 @@ namespace DynamicHighlights
             controller.PhiOverride = trial.HighlightYaw;
             controller.InfluenceOverride = trial.Influence;
             controller.WidthReferenceOverride = trial.WidthReference; // 幅を v と r のどちらで固定するか
+            controller.RateLimitOverride = trial.RateLimit; // L の比較の試行だけ値がある
+            controller.SmoothingOverride = trial.RateLimit.HasValue ? 0f : (float?)null; // L の比較では τ を使わない
             controller.SetCondition(trial.Condition);
 
             // ② オブジェクトを置いて表示する
@@ -377,6 +392,8 @@ namespace DynamicHighlights
             controller.PhiOverride = null;
             controller.InfluenceOverride = null;
             controller.WidthReferenceOverride = null;
+            controller.RateLimitOverride = null;
+            controller.SmoothingOverride = null;
             controller.SetCondition(ViewingCondition.NoControl);
             foreach (TargetObject target in targets) target.SetVisible(false);
         }
@@ -516,9 +533,17 @@ namespace DynamicHighlights
             }
         }
 
+        /// <summary>実験者が口頭で伝える「何を見るか」を、大きく表示します。</summary>
+        public static void DrawSpokenTarget(PlannedTrial trial)
+        {
+            GUILayout.Label($"指示：「{ExperimentPlan.DescribeSpokenTarget(trial)}」を見てください",
+                new GUIStyle(GUI.skin.label) { fontSize = 22, fontStyle = FontStyle.Bold, wordWrap = true });
+        }
+
         private void DrawTrialPanel()
         {
             PlannedTrial trial = CurrentTrial;
+            DrawSpokenTarget(trial);
             GUILayout.Label($"被験者：{participantId}　通し {trial.Number}/{_trials.Count}");
             GUILayout.Label(trial.IsPractice
                 ? $"練習　{trial.TrialInSet}/{trial.TrialsInSet}"

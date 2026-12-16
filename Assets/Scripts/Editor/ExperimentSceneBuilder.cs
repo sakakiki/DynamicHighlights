@@ -143,6 +143,10 @@ namespace DynamicHighlights.EditorTools
             candidate.flow = flow;
             flow.candidateMode = candidate;
 
+            var rateLimit = system.AddComponent<RateLimitEvaluationMode>();
+            rateLimit.flow = flow;
+            flow.rateLimitMode = rateLimit;
+
             var measurement = system.AddComponent<HeadMotionMeasurementMode>();
             measurement.flow = flow;
             flow.measurementMode = measurement;

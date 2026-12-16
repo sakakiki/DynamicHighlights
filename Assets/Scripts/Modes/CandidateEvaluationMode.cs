@@ -22,6 +22,7 @@
 //   集計と棒グラフは、メニュー「DynamicHighlights → 候補値評価を集計」で行います。
 //
 // 【他のファイルとの関係】
+//   RateLimitEvaluationMode（同じ流れで、k の代わりに s の変化の上限 L を比べる。このクラスを継承する）、
 //   CandidateEvaluationPlan（順番と試行）、ExperimentFlow（試行の準備・注視の計測）、
 //   ExperimentLogger（フレームログ）、ControllerInput（採点の操作）、CandidateScores（集計）を使います。
 // =====================================================================
@@ -65,6 +66,40 @@ namespace DynamicHighlights
         private const float ConfirmDelay = 0.5f; // 採点の画面が出てすぐの押し間違いを防ぐ時間 [秒]
 
         public override string ModeName => "影響度候補値評価";
+
+        // -----------------------------------------------------------------
+        // 「何を比べるか」で変わる部分。L の比較（RateLimitEvaluationMode）はここを書き換えます。
+        // -----------------------------------------------------------------
+
+        /// <summary>比べる候補の一覧（k の比較では影響度 k）</summary>
+        protected virtual float[] Candidates => flow.config.candidateInfluences;
+
+        /// <summary>候補の値 value を見せる試行の視聴条件</summary>
+        protected virtual ConditionSpec CandidateCondition(float value) =>
+            new ConditionSpec(ViewingCondition.DynamicControl, value);
+
+        /// <summary>候補の値 value を見せる試行に、条件のほかの設定を入れます（k の比較では何もしない）。</summary>
+        protected virtual void SetupCandidateTrial(PlannedTrial trial, float value)
+        {
+        }
+
+        /// <summary>候補の値の表示（実験者パネル用）</summary>
+        protected virtual string DescribeCandidate(float value) => $"k = {value:0.#####}";
+
+        /// <summary>順番の記録の CSV のファイル名の先頭</summary>
+        protected virtual string ScoreFilePrefix => "Candidate_";
+
+        /// <summary>フレームログのファイル名の先頭</summary>
+        protected virtual string FrameFilePrefix => "CandidateEval_";
+
+        /// <summary>順番の記録の CSV の見出し</summary>
+        protected virtual string ScoreHeader => CandidateScores.Header;
+
+        /// <summary>順番の記録の CSV に書く候補の値</summary>
+        protected virtual string CandidateText(float value) => value.ToString("0.#####", CultureInfo.InvariantCulture);
+
+        /// <summary>順番の記録の CSV の行の最後に足す列（k の比較では無し）</summary>
+        protected virtual string ExtraColumns => "";
 
         /// <summary>VR 内の画面で点数を付けるか（オフならアンケートに答える）</summary>
         private bool ScoreInVr => flow.config.candidateScoreInVr;
@@ -124,10 +159,11 @@ namespace DynamicHighlights
                 },
             };
             foreach (CandidateItem item in CandidateEvaluationPlan.BuildOrder(
-                         _evaluatorId, config.candidateInfluences, config.candidateRounds))
+                         _evaluatorId, Candidates, config.candidateRounds))
             {
                 List<PlannedTrial> trials = CandidateEvaluationPlan.BuildTrials(config, item.Order,
-                    new ConditionSpec(ViewingCondition.DynamicControl, item.Influence), random);
+                    CandidateCondition(item.Influence), random);
+                foreach (PlannedTrial trial in trials) SetupCandidateTrial(trial, item.Influence);
                 _sets.Add(new EvaluationSet { Item = item, Trials = trials });
             }
 
@@ -135,8 +171,8 @@ namespace DynamicHighlights
             Directory.CreateDirectory(flow.logger.OutputDirectory);
             string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
             ScoreFilePath = Path.Combine(flow.logger.OutputDirectory,
-                $"Candidate_{SanitizeId(_evaluatorId)}_{timestamp}.csv");
-            File.WriteAllText(ScoreFilePath, CandidateScores.Header + "\n", new UTF8Encoding(true));
+                $"{ScoreFilePrefix}{SanitizeId(_evaluatorId)}_{timestamp}.csv");
+            File.WriteAllText(ScoreFilePath, ScoreHeader + "\n", new UTF8Encoding(true));
 
             _setIndex = 0;
             _trialIndex = 0;
@@ -154,7 +190,7 @@ namespace DynamicHighlights
         // 毎フレームの処理
         // =================================================================
 
-        private void Update()
+        protected void Update() // 継承した L の比較モードでも呼ばれるように protected
         {
             if (!IsActive) return;
             Keyboard keyboard = Keyboard.current;
@@ -173,7 +209,7 @@ namespace DynamicHighlights
             }
         }
 
-        private void LateUpdate()
+        protected void LateUpdate()
         {
             if (!IsActive || CurrentPhase != Phase.Running) return;
 
@@ -220,7 +256,7 @@ namespace DynamicHighlights
             }
 
             flow.PrepareTrialScene(CurrentTrial);
-            flow.logger.BeginTrial(_evaluatorId, CurrentTrial, "CandidateEval_");
+            flow.logger.BeginTrial(_evaluatorId, CurrentTrial, FrameFilePrefix);
             flow.instructionPanel.Hide();
             _trialTime = 0f;
             CurrentPhase = Phase.Running;
@@ -326,7 +362,7 @@ namespace DynamicHighlights
             CandidateItem item = CurrentSet.Item;
             AppendScoreRow(item.Round.ToString(CultureInfo.InvariantCulture),
                 item.Order.ToString(CultureInfo.InvariantCulture),
-                item.Influence.ToString("0.#####", CultureInfo.InvariantCulture),
+                CandidateText(item.Influence),
                 ScoreInVr ? _score : (int?)null);
             if (ScoreInVr) _scores.Add(new ScoreEntry(item.Influence, _score, _width));
 
@@ -357,7 +393,8 @@ namespace DynamicHighlights
         private void AppendScoreRow(string round, string order, string influence, int? score)
         {
             string line = string.Join(",", SanitizeId(_evaluatorId), round, order, influence,
-                score?.ToString(CultureInfo.InvariantCulture) ?? "", _setStartedAt, Now(), _width.ToString());
+                score?.ToString(CultureInfo.InvariantCulture) ?? "", _setStartedAt, Now(), _width.ToString()) +
+                ExtraColumns;
             File.AppendAllText(ScoreFilePath, line + "\n", new UTF8Encoding(false));
         }
 
@@ -393,8 +430,12 @@ namespace DynamicHighlights
                 string set = CurrentSet.IsBaseline
                     ? "基準（制御なし）"
                     : $"{CurrentSet.Item.Order} / {_sets.Count - 1}（{CurrentSet.Item.Round} 周目）　" +
-                      $"k = {CurrentSet.Item.Influence:0.#####}";
+                      DescribeCandidate(CurrentSet.Item.Influence);
                 GUILayout.Label($"いまの評価：{set}");
+                if (CurrentPhase == Phase.Waiting || CurrentPhase == Phase.Running)
+                {
+                    ExperimentFlow.DrawSpokenTarget(CurrentTrial);
+                }
 
                 switch (CurrentPhase)
                 {
@@ -413,7 +454,7 @@ namespace DynamicHighlights
                         }
                         else
                         {
-                            GUILayout.Label("状態：アンケート中。上の番号と k の行に回答を入力して、終わったら Enter");
+                            GUILayout.Label("状態：アンケート中。上の番号と候補の値の行に回答を入力して、終わったら Enter");
                         }
                         break;
                 }
@@ -427,7 +468,7 @@ namespace DynamicHighlights
                 GUILayout.Label("この回の候補ごとの平均（回数）：", small);
                 foreach (ScoreSummary s in summaries)
                 {
-                    GUILayout.Label($"　k = {s.Influence:0.#####}：{s.Mean:F1} 点（{s.Count} 回）", small);
+                    GUILayout.Label($"　{DescribeCandidate(s.Influence)}：{s.Mean:F1} 点（{s.Count} 回）", small);
                 }
             }
             GUILayout.Label($"保存先：{ScoreFilePath}", small);

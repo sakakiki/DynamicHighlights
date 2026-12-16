@@ -241,6 +241,40 @@ namespace DynamicHighlights.Tests
         }
 
         [UnityTest]
+        public IEnumerator 線形の上限Lの候補値評価モードで試行にLがかかる()
+        {
+            _flow.logger.outputFolderName = TestFolder;
+            string folder = _flow.logger.OutputDirectory;
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+
+            RateLimitEvaluationMode mode = _flow.rateLimitMode;
+            Assert.IsNotNull(mode, "実行時に追加される");
+            _flow.participantId = "E01";
+            mode.Begin();
+
+            for (int i = 0; i < 6; i++) // 基準（制御なし）
+            {
+                mode.StartTrial();
+                Assert.IsNull(_controller.RateLimitOverride, "基準には L が無い");
+                yield return Wait(2);
+                mode.EndTrial();
+            }
+
+            mode.StartTrial();
+            Assert.AreEqual(ViewingCondition.DynamicControl, _controller.condition);
+            Assert.AreEqual(_flow.config.rateLimitInfluence, _controller.CurrentInfluence, 1e-6f, "k は固定");
+            Assert.IsNotNull(_controller.RateLimitOverride);
+            CollectionAssert.Contains(_flow.config.candidateRateLimits, _controller.RateLimitOverride.Value);
+            yield return Wait(2);
+            mode.EndTrial();
+
+            StringAssert.Contains("slope_rate_limit", File.ReadAllLines(mode.ScoreFilePath)[0]);
+            mode.End();
+            Assert.IsNull(_controller.RateLimitOverride, "終わったら解除する");
+            Directory.Delete(folder, true);
+        }
+
+        [UnityTest]
         public IEnumerator 自動再生のパターンで頭が動く()
         {
             CameraCheckDriver driver = GetOrAddDriver();

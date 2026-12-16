@@ -108,6 +108,11 @@ namespace DynamicHighlights
                 ? "Practice"
                 : ExperimentPlan.ConditionCode(trial.Condition, trial.Influence);
             string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", Invariant);
+            // L の比較の試行は、ファイル名にも L を入れる（無制限は Linf）
+            if (trial.RateLimit.HasValue)
+            {
+                label += "_L" + (trial.RateLimit.Value < 0f ? "inf" : trial.RateLimit.Value.ToString("0.###", Invariant));
+            }
             string fileName = $"{filePrefix}{Sanitize(participantId)}_S{trial.SetNumber}_T{trial.TrialInSet}_" +
                               $"{PatternCode(trial.Pattern)}_{ExperimentPlan.SideCode(trial.Side)}_{label}_{timestamp}_frames.csv";
             LastFramesFilePath = Path.Combine(OutputDirectory, fileName);
@@ -117,7 +122,7 @@ namespace DynamicHighlights
             // 1行目：列の名前（ヘッダー）
             _frameWriter.WriteLine(
                 "frame,trial_time_s,r_deg,v_deg,offset_deg,omega_deg_per_s,s,c,influence_k,width_reference,pitch_deg,gaze_target," +
-                "time_base,omega_time_s,omega_unity_time_deg_per_s,refresh_hz,s_target,slope_smoothing_s");
+                "time_base,omega_time_s,omega_unity_time_deg_per_s,refresh_hz,s_target,slope_smoothing_s,slope_rate_limit");
         }
 
         /// <summary>ファイル名に使う、パターンの短い名前</summary>
@@ -143,7 +148,7 @@ namespace DynamicHighlights
             // string.Format で、値をカンマ区切りの1行にまとめます。{0} {1} … に順番に値が入ります。
             // F3 は「小数点以下3桁」、F4 は「4桁」という書式です。
             _frameWriter.WriteLine(string.Format(Invariant,
-                "{0},{1:F4},{2:F3},{3:F3},{4:F3},{5:F3},{6:F4},{7:F4},{8},{9},{10:F3},{11},{12},{13:F5},{14:F3},{15},{16:F4},{17:F3}",
+                "{0},{1:F4},{2:F3},{3:F3},{4:F3},{5:F3},{6:F4},{7:F4},{8},{9},{10:F3},{11},{12},{13:F5},{14:F3},{15},{16:F4},{17:F3},{18:0.###}",
                 Time.frameCount,
                 trialTime,
                 controller.RealYaw,
@@ -163,7 +168,9 @@ namespace DynamicHighlights
                 XRFrameStats.TryGetRefreshRate(out float refresh) ? refresh.ToString("F4", Invariant) : "",
                 // 傾き s の平滑化（2026-12-15）：滑らかにする前の目標の s と、そのときの時定数 τ（0 なら平滑化なし）
                 controller.SlopeTarget,
-                controller.SmoothingSecondsInUse));
+                controller.SmoothingSecondsInUse,
+                // s の変化の速さの上限 L（2026-12-16）。0 なら上限なし
+                controller.RateLimitInUse));
         }
 
         /// <summary>

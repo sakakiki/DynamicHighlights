@@ -151,6 +151,9 @@ namespace DynamicHighlights.EditorTools
             measurement.flow = flow;
             flow.measurementMode = measurement;
 
+            var lookAround = system.AddComponent<LookAroundMeasurementMode>();
+            lookAround.flow = flow;
+            flow.lookAroundMode = lookAround;
 
             var hud = system.AddComponent<DebugHud>();
             hud.controller = controller;

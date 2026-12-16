@@ -118,6 +118,22 @@ namespace DynamicHighlights
         public float slopeSmoothingSeconds = 0f;
 
         // -----------------------------------------------------------------
+        [Header("■ 見回し方3パターンの計測（角速度・角加速度）")]
+        // -----------------------------------------------------------------
+
+        [Tooltip("1回の計測の長さ [秒]")]
+        [Range(5f, 60f)]
+        public float lookAroundSeconds = 15f;
+
+        [Tooltip("1つのパターンを何回測るか")]
+        [Range(1, 5)]
+        public int lookAroundTrialsPerPattern = 2;
+
+        [Tooltip("揺れを除いた ω・α（smooth）を求めるとき、前後に使う時間 [秒]。後から変えて「集計し直す」もできます。")]
+        [Range(0.03f, 0.5f)]
+        public float lookAroundSmoothingHalfWindow = 0.1f;
+
+        // -----------------------------------------------------------------
         [Header("■ 試行のパターン（角度は正面からの大きさ [度]。左右は試行ごとに交互）")]
 
         [Tooltip("「見どころより手前の鑑賞」パターンの見どころの角度 [度]。鑑賞対象（青い箱）はこれより手前に置きます。")]

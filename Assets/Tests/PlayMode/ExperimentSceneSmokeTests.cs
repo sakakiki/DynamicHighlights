@@ -12,6 +12,7 @@
 //       通常のVR視聴 → 25°、制御一定 → 約 32.42°、動的制御（止まっている） → 25°
 //   ・見どころと反対側（左）を向いたときは、どの条件でも制御されない
 //   ・影響度候補値評価モードで、採点が保存される
+//   ・見回し方3パターンの計測モードで、記録と集計ができる
 //   ・試行を開始して終了すると CSV ファイルが保存され、パターンに応じてオブジェクトが表示される
 //   ・カメラ挙動チェックの自動再生で頭が動く
 //   ・スロー再生でも、角速度 ω は本来の速さで計算される
@@ -272,6 +273,65 @@ namespace DynamicHighlights.Tests
             mode.End();
             Assert.IsNull(_controller.RateLimitOverride, "終わったら解除する");
             Directory.Delete(folder, true);
+        }
+
+        [UnityTest]
+        public IEnumerator 見回しの計測モードで記録と集計ができる()
+        {
+            _flow.logger.outputFolderName = TestFolder;
+            string folder = _flow.logger.OutputDirectory;
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            float seconds = _flow.config.lookAroundSeconds;
+            int trials = _flow.config.lookAroundTrialsPerPattern;
+            _flow.config.lookAroundSeconds = 0.6f;
+            _flow.config.lookAroundTrialsPerPattern = 1;
+
+            LookAroundMeasurementMode mode = _flow.lookAroundMode;
+            Assert.IsNotNull(mode, "実行時に追加される");
+            mode.countdownSeconds = 0.1f;
+            _flow.participantId = "E01";
+            mode.Begin();
+
+            for (int i = 0; i < 3; i++)
+            {
+                mode.StartTrial();
+                float start = Time.realtimeSinceStartup;
+                while (mode.CurrentPhase != LookAroundMeasurementMode.Phase.Recording) yield return null;
+                Assert.AreEqual(ViewingCondition.NoControl, _controller.condition, "制御はかけない");
+                Assert.AreEqual(2, _flow.targets.Count(t => t.IsVisible), "円柱と青い箱を置く");
+                float yaw = 0f;
+                while (mode.CurrentPhase == LookAroundMeasurementMode.Phase.Recording)
+                {
+                    yaw += 40f * Time.deltaTime;
+                    _headPose.SetSimulatedRotation(yaw);
+                    Assert.Less(Time.realtimeSinceStartup - start, 10f, "終わらない");
+                    yield return null;
+                }
+            }
+            Assert.AreEqual(LookAroundMeasurementMode.Phase.Finished, mode.CurrentPhase);
+            Assert.AreEqual(0, _flow.targets.Count(t => t.IsVisible), "終わったら隠す");
+
+            string raw = Path.Combine(mode.OutputFolder, "raw");
+            Assert.AreEqual(3, Directory.GetFiles(raw, "*_frames.csv").Length);
+            Assert.AreEqual(1 + 3 * 3, File.ReadAllLines(Path.Combine(mode.OutputFolder, "summary_trials.csv")).Length);
+            string[] row = File.ReadAllLines(Directory.GetFiles(raw, "*_free_*_frames.csv")[0])[2].Split(',');
+            Assert.AreEqual(Core.LookAroundAnalysis.RawHeader.Split(',').Length, row.Length, "列の数が見出しと同じ");
+
+            // 取り直すと、記録が excluded に移って、その回の待機に戻る
+            mode.RedoLast();
+            Assert.AreEqual(LookAroundMeasurementMode.Phase.Waiting, mode.CurrentPhase);
+            Assert.AreEqual(2, Directory.GetFiles(raw, "*_frames.csv").Length);
+            Assert.AreEqual(1, Directory.GetFiles(Path.Combine(raw, "excluded")).Length);
+
+            // 始め直すと、残っている回は飛ばして続きから
+            mode.End();
+            mode.Begin();
+            Assert.AreEqual(3, mode.CurrentTrial.Value.Order);
+            mode.End();
+
+            Directory.Delete(folder, true);
+            _flow.config.lookAroundSeconds = seconds;
+            _flow.config.lookAroundTrialsPerPattern = trials;
         }
 
         [UnityTest]

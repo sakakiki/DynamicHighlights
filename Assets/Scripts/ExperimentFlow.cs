@@ -95,6 +95,9 @@ namespace DynamicHighlights
         [Tooltip("頭の動きの計測モード（標準角速度 ω_std と角加速度 α）")]
         public HeadMotionMeasurementMode measurementMode;
 
+        [Tooltip("見回し方3パターンの計測モード（無ければ実行時に自動で追加します）")]
+        public LookAroundMeasurementMode lookAroundMode;
+
         [Header("■ 被験者")]
         [Tooltip("被験者ID（例：P01）。数字の部分でパターンと条件の順番が決まります。")]
         public string participantId = "P01";
@@ -116,7 +119,7 @@ namespace DynamicHighlights
         /// <summary>動いている追加モード（無ければ null）</summary>
         public ExperimentModeBase ActiveMode => Modes.FirstOrDefault(m => m != null && m.IsActive);
 
-        private IEnumerable<ExperimentModeBase> Modes => new ExperimentModeBase[] { candidateMode, rateLimitMode, measurementMode };
+        private IEnumerable<ExperimentModeBase> Modes => new ExperimentModeBase[] { candidateMode, rateLimitMode, measurementMode, lookAroundMode };
 
         private List<PlannedTrial> _trials = new List<PlannedTrial>(); // この被験者の試行の一覧
         private int _trialIndex;      // いま何番目の試行か（0 から数える）
@@ -130,11 +133,16 @@ namespace DynamicHighlights
 
         private void Awake()
         {
-            // L の比較モードを足す前に作ったシーンでも使えるように、無ければここで追加する
+            // 後から足したモードは、足す前に作ったシーンでも使えるように、無ければここで追加する
             if (rateLimitMode == null)
             {
                 rateLimitMode = gameObject.AddComponent<RateLimitEvaluationMode>();
                 rateLimitMode.flow = this;
+            }
+            if (lookAroundMode == null)
+            {
+                lookAroundMode = gameObject.AddComponent<LookAroundMeasurementMode>();
+                lookAroundMode.flow = this;
             }
         }
 

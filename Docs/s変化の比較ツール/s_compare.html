@@ -7,13 +7,13 @@
 <style>
 :root {
   --bg: #ffffff; --panel: #f5f6f8; --text: #1b1f27; --muted: #5b6372; --grid: #dde1e8; --axis: #8a93a3; --border: #cfd5df;
-  --c-ideal: #7d8696; --c-cur: #26324d; --c-n: #1f6fe0; --c-tau: #d9730d; --c-log: #2a9d6f;
+  --c-ideal: #7d8696; --c-cur: #26324d; --c-n: #1f6fe0; --c-tau: #d9730d; --c-lin: #c2358a; --c-log: #2a9d6f;
   --ph-acc: rgba(214, 69, 80, .16); --ph-dec: rgba(130, 90, 200, .16); --ph-hold: rgba(120, 130, 150, .11); --ph-line: #8a93a3;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #14171d; --panel: #1c2028; --text: #e7eaf0; --muted: #9aa3b2; --grid: #2c323d; --axis: #6e7889; --border: #353c49;
-    --c-ideal: #8d97a8; --c-cur: #dfe4ee; --c-n: #5aa2ff; --c-tau: #f5a14a; --c-log: #4cc790;
+    --c-ideal: #8d97a8; --c-cur: #dfe4ee; --c-n: #5aa2ff; --c-tau: #f5a14a; --c-lin: #ee6bb8; --c-log: #4cc790;
     --ph-acc: rgba(240, 100, 110, .22); --ph-dec: rgba(160, 120, 235, .22); --ph-hold: rgba(150, 160, 180, .13);
   }
 }
@@ -50,6 +50,13 @@ table#segTable { border-collapse: collapse; width: 100%; margin-top: 4px; }
 #segTable td:first-child { white-space: nowrap; color: var(--muted); }
 #segTable input { padding: 2px 4px; }
 #segTable button { padding: 1px 7px; }
+.formulas { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px 8px; margin-bottom: 10px; font-size: 13px; }
+.formulas summary { cursor: pointer; font-weight: bold; }
+#formulas { display: grid; grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); column-gap: 18px; }
+#formulas .f:first-child { grid-column: 1 / -1; }
+.formulas .f { display: grid; grid-template-columns: 112px 1fr; gap: 8px; padding: 3px 0; line-height: 1.35; border-top: 1px solid var(--border); }
+.formulas .f .m { font-family: "Cambria Math", "Cambria", "Times New Roman", serif; font-size: 15px; }
+.formulas .f small { display: block; color: var(--muted); font-family: inherit; font-size: 12px; }
 .axsel { float: right; font-size: 12px; color: var(--muted); font-weight: normal; }
 .axsel select { width: auto; padding: 1px 4px; font-size: 12px; }
 .chartbox .title span { font-weight: normal; color: var(--muted); font-size: 12px; margin-left: 8px; }
@@ -69,8 +76,8 @@ table.sum th { background: var(--panel); font-weight: bold; }
 <header>
   <h1>傾き s の変化の比較ツール</h1>
   <p>頭の動き（角速度 ω の時間変化）を決めると、傾き s が時間とともにどう変わるかを、
-     <b>今の実装（N = 5）</b>、<b>ω の窓 N を広げた実装</b>、<b>s を滑らかにする実装（τ）</b>で並べて見られます。
-     N と τ は 1 本ずつで、ドロップダウンで切り替えます。計算は本番のコード（SlopeFromOmega・AngularVelocityEstimator・SlopeSmoother）と同じです。</p>
+     <b>今の実装（N = 5）</b>、<b>ω の窓 N を広げた実装</b>、<b>s を滑らかにする実装（τ）</b>、<b>s の変化の速さに上限をつける実装（線形）</b>で並べて見られます。
+     N・τ・L は 1 本ずつで、ドロップダウンで切り替えます。どの実装を表示するかはチェックで選べます。計算は本番のコード（SlopeFromOmega・AngularVelocityEstimator・SlopeSmoother）と同じです。</p>
 </header>
 
 <div class="layout">
@@ -117,6 +124,7 @@ table.sum th { background: var(--panel); font-weight: bold; }
 <section class="charts">
   <div class="legend" id="legend"></div>
   <div class="phleg" id="phleg"></div>
+  <details class="formulas" id="formulaBox" open><summary>式（グラフに表示中の実装）</summary><div id="formulas"></div></details>
 
   <div class="chartbox"><div class="title">傾き s の変化<span>横軸：時間 t [秒]　縦軸：傾き s（1 = 制御なし、s₀ = 先行研究と同じ）</span><label class="axsel">縦軸の範囲 <select id="axS"><option value="s0">s₀−0.05 〜 1.05（固定）</option><option value="0">0 〜 1.05（固定）</option><option value="auto">自動</option></select></label></div><svg class="chart" id="chS" viewBox="0 0 900 340"></svg></div>
   <div class="chartbox"><div class="title">s の 1 フレームの変化 |Δs|<span>大きいほど、頭が動いていなくても視界が飛びやすい</span><label class="axsel">縦軸の範囲 <select id="axD"><option value="0.1">0 〜 0.1（固定）</option><option value="0.2">0 〜 0.2（固定）</option><option value="0.5" selected>0 〜 0.5（固定）</option><option value="auto">自動</option></select></label></div><svg class="chart" id="chD" viewBox="0 0 900 190"></svg></div>
@@ -221,6 +229,18 @@ function smoothSlope(s, t, tau) {
   return out;
 }
 
+/** 線形：s の変化の速さに上限 L [1/秒] をつける。s ← s + clamp(s* − s, −L·Δt, +L·Δt)。最初のフレームは目標に合わせる */
+function limitSlope(s, t, L) {
+  if (!(L > 0)) return s.slice();
+  const out = new Array(s.length);
+  out[0] = s[0];
+  for (let i = 1; i < s.length; i++) {
+    const step = L * Math.max(t[i] - t[i - 1], 0);
+    out[i] = out[i - 1] + Math.min(step, Math.max(-step, s[i] - out[i - 1]));
+  }
+  return out;
+}
+
 /** 曲線を作る。窓 N と時定数 τ を指定する（今の実装は N = 5、τ = 0） */
 function slopeCurve(P, vel, t, N, tau) {
   const om = omegaMean(vel, N);
@@ -257,6 +277,7 @@ const PRESETS = [
 const DEFAULTS = { k: 0.02, s0: 0.55, w0: 45, hz: 72, r0: 0, dir: 1, dur: 5 };
 const N_CHOICES = [5, 7, 10, 14, 21, 30, 45];
 const TAU_CHOICES = [0.03, 0.05, 0.1, 0.15, 0.2, 0.3];
+const L_CHOICES = [1, 1.5, 2, 3, 4.5, 9];
 
 // =====================================================================
 //  画面
@@ -264,7 +285,7 @@ const TAU_CHOICES = [0.03, 0.05, 0.1, 0.15, 0.2, 0.3];
 const $ = id => document.getElementById(id);
 const SYNTH_IDS = ["w1", "t1", "swA", "swT"];
 const MAX_SEGS = 12;
-const state = { showPhase: true, showSeg: true, segs: [], log: null, hover: -1, nSel: 14, tauSel: 0.1, showIdeal: true, showLog: true, last: null };
+const state = { showPhase: true, showSeg: true, segs: [], log: null, hover: -1, nSel: 14, tauSel: 0.1, lSel: 3, showCur: true, showN: true, showTau: true, showLin: true, showIdeal: true, showLog: true, last: null };
 
 function readParams() {
   const num = id => parseFloat($(id).value);
@@ -387,6 +408,7 @@ function update() {
     cur: slopeCurve(P, vel, t, 5, 0),
     n: slopeCurve(P, vel, t, state.nSel, 0),
     tau: slopeCurve(P, vel, t, 5, state.tauSel),
+    lin: (base => ({ omega: base.omega, s: limitSlope(base.s, t, state.lSel) }))(slopeCurve(P, vel, t, 5, 0)),
   };
 
   // 表示する範囲（ログのときは開始時刻から dur 秒）
@@ -479,43 +501,74 @@ function drawChart(svgId, series, o) {
 function seriesList() {
   const S = state.last, c = S.curves;
   const nName = "N を広げた実装（N = " + state.nSel + "）", tName = "s を滑らかにする実装（τ = " + state.tauSel + " 秒）";
+  const lName = "変化の速さに上限をつける実装（線形、L = " + state.lSel + " /秒）";
   return [
     { key: "ideal", name: "窓なし（ω をそのまま使う目安）", color: "var(--c-ideal)", w: 1.4, dash: "5 4", show: state.showIdeal, om: c.ideal.omega, s: c.ideal.s },
-    { key: "cur", name: "今の実装（N = 5）", color: "var(--c-cur)", w: 2.4, dash: "", show: true, om: c.cur.omega, s: c.cur.s },
-    { key: "n", name: nName, color: "var(--c-n)", w: 2.4, dash: "", show: true, om: c.n.omega, s: c.n.s },
-    { key: "tau", name: tName, color: "var(--c-tau)", w: 2.4, dash: "", show: true, om: c.tau.omega, s: c.tau.s },
+    { key: "cur", name: "今の実装（N = 5）", color: "var(--c-cur)", w: 2.4, dash: "", show: state.showCur, om: c.cur.omega, s: c.cur.s },
+    { key: "n", name: nName, color: "var(--c-n)", w: 2.4, dash: "", show: state.showN, om: c.n.omega, s: c.n.s },
+    { key: "tau", name: tName, color: "var(--c-tau)", w: 2.4, dash: "", show: state.showTau, om: c.tau.omega, s: c.tau.s },
+    { key: "lin", name: lName, color: "var(--c-lin)", w: 2.4, dash: "", show: state.showLin, om: c.lin.omega, s: c.lin.s },
     { key: "log", name: "記録された s（ログ）", color: "var(--c-log)", w: 1.6, dash: "2 3", show: state.showLog && !!S.sLog, om: null, s: S.sLog || [] },
   ];
 }
 
-/** 凡例（N と τ はここで選ぶ）。選び直したときだけ作り直す（マウスを動かすたびに作ると、開いたリストが閉じてしまう） */
+/** 凡例（表示する実装のチェックと、N・τ・L の選択）。選び直したときだけ作り直す（マウスを動かすたびに作ると、開いたリストが閉じてしまう） */
 function buildLegend() {
   const S = state.last; if (!S) return;
-  const list = seriesList();
+  const list = seriesList(), by = {}; list.forEach(l => by[l.key] = l);
   const lg = $("legend"); lg.innerHTML = "";
-  const mk = (l, extra) => {
-    const sp = document.createElement("span"); sp.className = "item";
-    sp.innerHTML = `<svg viewBox="0 0 34 10"><line x1="1" x2="33" y1="5" y2="5" stroke="${l.color}" stroke-width="${l.w + 0.6}" ${l.dash ? `stroke-dasharray="${l.dash}"` : ""} stroke-linecap="round"/></svg>`;
-    if (extra) sp.appendChild(extra); else sp.appendChild(document.createTextNode(l.name));
-    return sp;
+  const check = key => {
+    const c = document.createElement("input"); c.type = "checkbox"; c.checked = state[key];
+    c.addEventListener("change", () => { state[key] = c.checked; draw(); buildFormulas(); });
+    return c;
   };
-  lg.appendChild(mk(list[1]));
-  const nSel = document.createElement("span"); nSel.className = "pick"; nSel.appendChild(document.createTextNode("N を広げた実装　N ="));
-  const sn = document.createElement("select"); N_CHOICES.filter(n => n !== 5).forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n + "（" + (n / S.P.hz).toFixed(2) + " 秒）"; if (n === state.nSel) o.selected = true; sn.appendChild(o); });
-  sn.addEventListener("change", () => { state.nSel = parseInt(sn.value, 10); update(); }); nSel.appendChild(sn);
-  lg.appendChild(mk(list[2], nSel));
-  const tSel = document.createElement("span"); tSel.className = "pick"; tSel.appendChild(document.createTextNode("s を滑らかにする実装　τ ="));
-  const st = document.createElement("select"); TAU_CHOICES.forEach(v => { const o = document.createElement("option"); o.value = v; o.textContent = v + " 秒"; if (v === state.tauSel) o.selected = true; st.appendChild(o); });
-  st.addEventListener("change", () => { state.tauSel = parseFloat(st.value); update(); }); tSel.appendChild(st);
-  lg.appendChild(mk(list[3], tSel));
-  const cb = (label, key, l) => { const w = document.createElement("label"); w.className = "pick"; const c = document.createElement("input"); c.type = "checkbox"; c.checked = state[key]; c.addEventListener("change", () => { state[key] = c.checked; draw(); }); w.appendChild(c); w.appendChild(document.createTextNode(label)); return mk(l, w); };
-  lg.appendChild(cb("窓なし（目安）", "showIdeal", list[0]));
-  if (S.sLog) lg.appendChild(cb("記録された s", "showLog", list[4]));
-  const tg = (label, key) => { const w = document.createElement("label"); w.className = "pick"; const c = document.createElement("input"); c.type = "checkbox"; c.checked = state[key]; c.disabled = !S.phases; c.addEventListener("change", () => { state[key] = c.checked; draw(); }); w.appendChild(c); w.appendChild(document.createTextNode(label)); return w; };
+  const item = (l, key, text, select) => {
+    const sp = document.createElement("span"); sp.className = "item"; sp.dataset.key = l.key;
+    const lb = document.createElement("label"); lb.className = "pick";
+    lb.appendChild(check(key));
+    lb.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 34 10"><line x1="1" x2="33" y1="5" y2="5" stroke="${l.color}" stroke-width="${l.w + 0.6}" ${l.dash ? `stroke-dasharray="${l.dash}"` : ""} stroke-linecap="round"/></svg>`);
+    lb.appendChild(document.createTextNode(text));
+    sp.appendChild(lb);
+    if (select) sp.appendChild(select);
+    lg.appendChild(sp);
+  };
+  const pick = (values, current, label, onPick) => {
+    const se = document.createElement("select");
+    values.forEach(v => { const o = document.createElement("option"); o.value = v; o.textContent = label(v); if (v === current) o.selected = true; se.appendChild(o); });
+    se.addEventListener("change", () => { onPick(parseFloat(se.value)); update(); });
+    return se;
+  };
+  item(by.cur, "showCur", "今の実装（N = 5）");
+  item(by.n, "showN", "N を広げた実装　N =", pick(N_CHOICES.filter(n => n !== 5), state.nSel, n => n + "（" + (n / S.P.hz).toFixed(2) + " 秒）", v => state.nSel = v));
+  item(by.tau, "showTau", "τ の実装　τ =", pick(TAU_CHOICES, state.tauSel, v => v + " 秒", v => state.tauSel = v));
+  item(by.lin, "showLin", "線形（変化の速さに上限）　L =", pick(L_CHOICES, state.lSel, v => v + " /秒（1 フレーム " + (v / S.P.hz).toFixed(3) + "）", v => state.lSel = v));
+  item(by.ideal, "showIdeal", "窓なし（目安）");
+  if (S.sLog) item(by.log, "showLog", "記録された s");
+  const tg = (label, key) => { const w = document.createElement("label"); w.className = "pick"; const c = check(key); c.disabled = !S.phases; w.appendChild(c); w.appendChild(document.createTextNode(label)); return w; };
   const bg = document.createElement("span"); bg.className = "item"; bg.appendChild(document.createTextNode("背景："));
   bg.appendChild(tg("加速・減速・維持で色分け", "showPhase")); bg.appendChild(document.createTextNode(" ")); bg.appendChild(tg("区間の区切り", "showSeg"));
   lg.appendChild(bg);
+  buildFormulas();
+}
+
+/** 表示中の実装の式を、いまの値を入れて並べる */
+function buildFormulas() {
+  const S = state.last; if (!S) return;
   $("phleg").innerHTML = S.phases && state.showPhase ? '<span><i style="background:var(--ph-acc)"></i>加速中（|ω| が増える）</span><span><i style="background:var(--ph-dec)"></i>減速中（|ω| が減る）</span><span><i style="background:var(--ph-hold)"></i>速度維持中</span>' : (S.phases ? "" : "実測ログを基準にしているときは、区間がないので色分けできません。");
+  const P = S.P, dt = 1 / P.hz, list = seriesList();
+  const sup = x => `<sup>${x}</sup>`, sub = x => `<sub>${x}</sub>`;
+  const sn = "s" + sub("n"), sp = "s" + sub("n−1"), st = "s*" + sub("n");
+  const mean = N => `ω̄${sub("n")} = 直近 ${N} フレームの角速度の平均`;
+  const rows = {
+    ideal: [`${sn} = s(ω${sub("n")})`, "ω を平均せず、1 フレームの角速度をそのまま使う"],
+    cur: [`${sn} = ${st} = s(ω̄${sub("n")})`, mean(5)],
+    n: [`${sn} = ${st} = s(ω̄${sub("n")})`, mean(state.nSel) + `（約 ${(state.nSel * dt).toFixed(2)} 秒）`],
+    tau: [`${sn} = ${sp} + (${st} − ${sp})·(1 − e${sup("−Δt/τ")})`, `τ = ${state.tauSel} 秒。${P.hz}Hz では 1 − e${sup("−Δt/τ")} = ${(1 - Math.exp(-dt / state.tauSel)).toFixed(3)}（1 フレームで差のこの割合だけ近づく）。${st} は今の実装の s`],
+    lin: [`${sn} = ${sp} + clamp(${st} − ${sp}, −L·Δt, +L·Δt)`, `L = ${state.lSel} /秒。${P.hz}Hz では 1 フレームの変化は最大 L·Δt = ${(state.lSel * dt).toFixed(3)}。差が 0.45 なら ${(0.45 / state.lSel).toFixed(2)} 秒で追いつく。${st} は今の実装の s`],
+  };
+  let h = `<div class="f"><span>共通：傾きの式 s(ω)</span><span class="m">s(ω) = s${sub("0")}（|ω| ≥ ω${sub("0")}）、min(1, s${sub("0")} − k·(|ω| − ω${sub("0")}))（|ω| &lt; ω${sub("0")}）<small>s${sub("0")} = ${P.s0}、ω${sub("0")} = ${P.w0}°/秒、k = ${P.k}</small></span></div>`;
+  for (const l of list) if (l.show && rows[l.key]) h += `<div class="f"><span><span class="dot" style="border-color:${l.color};${l.dash ? "border-top-style:dashed" : ""}"></span>${l.key === "ideal" ? "窓なし（目安）" : l.key === "cur" ? "今の実装" : l.key === "n" ? "N を広げた実装" : l.key === "tau" ? "τ の実装" : "線形"}</span><span class="m">${rows[l.key][0]}<small>${rows[l.key][1]}</small></span></div>`;
+  $("formulas").innerHTML = h;
 }
 
 function draw() {
@@ -540,8 +593,8 @@ function draw() {
   // ω
   const wl = [
     { name: "ω（窓なし）", color: "var(--c-ideal)", w: 1.4, dash: "5 4", show: state.showIdeal, y: S.curves.ideal.omega.map(Math.abs) },
-    { name: "N = 5", color: "var(--c-cur)", w: 2.4, dash: "", show: true, y: S.curves.cur.omega.map(Math.abs) },
-    { name: "N", color: "var(--c-n)", w: 2.4, dash: "", show: true, y: S.curves.n.omega.map(Math.abs) },
+    { name: "N = 5", color: "var(--c-cur)", w: 2.4, dash: "", show: state.showCur || state.showTau || state.showLin, y: S.curves.cur.omega.map(Math.abs) },
+    { name: "N", color: "var(--c-n)", w: 2.4, dash: "", show: state.showN, y: S.curves.n.omega.map(Math.abs) },
   ];
   let wm = S.P.w0 * 1.1;
   for (const l of wl) if (l.show) for (let i = S.i0; i <= S.i1; i++) wm = Math.max(wm, l.y[i]);
@@ -581,7 +634,7 @@ function downloadCsv() {
 }
 
 // 計算の検算用（C# の計算と突き合わせるために公開する）
-window.sCompare = { slopeFromOmega, omegaTrue, makeSynthetic, frameVelocities, omegaMean, smoothSlope, slopeCurve, PRESETS };
+window.sCompare = { slopeFromOmega, omegaTrue, makeSynthetic, frameVelocities, omegaMean, smoothSlope, limitSlope, slopeCurve, PRESETS };
 init();
 </script>
 </body>

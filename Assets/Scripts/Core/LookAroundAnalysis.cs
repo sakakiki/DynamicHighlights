@@ -26,10 +26,21 @@
 //   α は正（右向きに加速）と負があるので、大きさ |α| を平均します。
 //   そのまま平均すると、加速と減速が打ち消し合ってほぼ 0 になってしまいます。
 //
+// 【区間の分け方】（動きはじめ・止まり際と、速さがほぼ一定の部分を分けて見るため）
+//   smooth の ω で、フレームごとに次の4つに分けます（3通りの求め方で同じ区間を使う）。
+//     still  停止     … |ω| が 5°/秒より遅い
+//     steady 速度維持 … 前後 0.1 秒（0.2 秒間）の速さの変化が、いまの速さの 20%（設定で変更）以内
+//     accel  加速中   … 上のどちらでもなく、速くなっている
+//     decel  減速中   … 上のどちらでもなく、遅くなっている
+//   速度維持は「速さがあまり変わらないフレーム」を選んでいるので、その |α| が小さいのは当然です。
+//   速度維持で見るのは、|α| の値より「どれくらいの時間あるか」（time_ratio）です。
+//
 // 【出力（計測フォルダの中）】
 //   analysis/…_analysis.csv … 1回の計測の全フレームの ω と α（3通り）。グラフを作り直すとき用
 //   summary_trials.csv      … 1回の計測 × 求め方 で1行
 //   summary_patterns.csv    … 被験者 × パターン × 求め方 の平均。participant = ALL は全員の平均
+//   summary_phases_trials.csv … 1回の計測 × 区間 × 求め方 で1行
+//   summary_phases.csv        … 被験者 × パターン × 区間 × 求め方 の平均（ALL は全員の平均）
 //
 // 【他のファイルとの関係】
 //   Modes/LookAroundMeasurementMode.cs が、1回計測するたびに Aggregate を呼びます。
@@ -53,6 +64,16 @@ namespace DynamicHighlights.Core
         Smooth, // 前後 0.1 秒に2次曲線を当てはめた値
     }
 
+    /// <summary>フレームがどの区間か（上の「区間の分け方」）。</summary>
+    public enum MotionPhase
+    {
+        None,   // 分けられない（両端で、前後がそろわない）
+        Still,  // 停止
+        Accel,  // 加速中
+        Steady, // 速度維持
+        Decel,  // 減速中
+    }
+
     /// <summary>1回の計測の ω と α（フレームごと）です。値が無いフレームは NaN。</summary>
     public class MotionSeries
     {
@@ -61,6 +82,7 @@ namespace DynamicHighlights.Core
         public double[][] Omega;  // Omega[(int)求め方][フレーム] [度/秒]
         public double[][] Alpha;  // Alpha[(int)求め方][フレーム] [度/秒²]
         public bool[] Used;       // 3通りとも値があり、集計に使うフレーム
+        public MotionPhase[] Phase; // 区間（停止・加速中・速度維持・減速中）
 
         public int Count => Time.Length;
     }
@@ -77,6 +99,7 @@ namespace DynamicHighlights.Core
         public double P95AbsAlpha;         // |α| の95パーセント点（大きい方から 5% の境目）
         public double MaxAbsAlpha;         // |α| の最大
         public double RmsAlpha;            // α の二乗平均平方根
+        public double TimeRatio;           // 区間ごとの集計で、その区間だった時間の割合
     }
 
     /// <summary>記録ファイル1つ（= 1回の計測）の中身です。</summary>
@@ -101,6 +124,15 @@ namespace DynamicHighlights.Core
         public MotionStats Stats;
     }
 
+    /// <summary>区間ごとの集計の1行のもとになる値です。</summary>
+    public class LookPhaseSummary
+    {
+        public LookRecording Recording;
+        public MotionPhase Phase;
+        public MotionSource Source;
+        public MotionStats Stats;
+    }
+
     /// <summary>見回し方3パターンの計測の、計算と集計です。</summary>
     public static class LookAroundAnalysis
     {
@@ -108,6 +140,16 @@ namespace DynamicHighlights.Core
         public const string AnalysisFolder = "analysis";
         public const string TrialsFile = "summary_trials.csv";
         public const string PatternsFile = "summary_patterns.csv";
+        public const string PhaseTrialsFile = "summary_phases_trials.csv";
+        public const string PhasesFile = "summary_phases.csv";
+
+        /// <summary>区間を分けるとき、速さの変化を見る時間（前後の半分ずつ）[秒]</summary>
+        public const double PhaseHalfWindow = 0.1;
+
+        /// <summary>速度維持とみなす「速さの変化 ÷ いまの速さ」の初期値</summary>
+        public const double DefaultSteadyTolerance = 0.2;
+
+        private static readonly MotionPhase[] Phases = { MotionPhase.Accel, MotionPhase.Steady, MotionPhase.Decel, MotionPhase.Still };
 
         /// <summary>これより遅いフレームは「止まっている」とみなす [度/秒]</summary>
         public const double MinOmega = HeadMotionMeasurement.DefaultMinOmega;
@@ -133,7 +175,9 @@ namespace DynamicHighlights.Core
         /// </summary>
         /// <param name="frameCount">model の ω̄ の平均フレーム数 N</param>
         /// <param name="halfWindow">smooth で前後に使う時間 [秒]</param>
-        public static MotionSeries Compute(IList<double> times, IList<float> yaws, int frameCount, double halfWindow)
+        /// <param name="steadyTolerance">速度維持とみなす「速さの変化 ÷ いまの速さ」</param>
+        public static MotionSeries Compute(IList<double> times, IList<float> yaws, int frameCount, double halfWindow,
+                                           double steadyTolerance = DefaultSteadyTolerance)
         {
             int n = Math.Min(times.Count, yaws.Count);
             var series = new MotionSeries
@@ -160,7 +204,51 @@ namespace DynamicHighlights.Core
             {
                 series.Used[i] = Sources.All(s => !double.IsNaN(series.Alpha[(int)s][i]));
             }
+            ComputePhases(series, steadyTolerance);
             return series;
+        }
+
+        // 区間（停止・加速中・速度維持・減速中）を、smooth の ω と α から決める
+        private static void ComputePhases(MotionSeries s, double tolerance)
+        {
+            s.Phase = new MotionPhase[s.Count];
+            double[] omega = s.Omega[(int)MotionSource.Smooth];
+            double[] alpha = s.Alpha[(int)MotionSource.Smooth];
+            const double Margin = 1e-4; // 時刻は小数5けたで記録しているので、その分の誤差を見込む
+
+            for (int i = 0; i < s.Count; i++)
+            {
+                if (double.IsNaN(omega[i])) continue;
+                double speed = Math.Abs(omega[i]);
+                if (speed < MinOmega)
+                {
+                    s.Phase[i] = MotionPhase.Still;
+                    continue;
+                }
+
+                // 前後 0.1 秒の速さ（いまの向きをプラスとする）の、いちばん小さい値と大きい値
+                double t = s.Time[i], direction = Math.Sign(omega[i]);
+                double min = speed, max = speed;
+                bool before = false, after = false; // 前後の端まで値があるか
+                for (int j = i; j >= 0 && !double.IsNaN(omega[j]); j--)
+                {
+                    if (t - s.Time[j] > PhaseHalfWindow + Margin) { before = true; break; }
+                    min = Math.Min(min, omega[j] * direction);
+                    max = Math.Max(max, omega[j] * direction);
+                    if (t - s.Time[j] >= PhaseHalfWindow - Margin) { before = true; break; }
+                }
+                for (int j = i; j < s.Count && !double.IsNaN(omega[j]); j++)
+                {
+                    if (s.Time[j] - t > PhaseHalfWindow + Margin) { after = true; break; }
+                    min = Math.Min(min, omega[j] * direction);
+                    max = Math.Max(max, omega[j] * direction);
+                    if (s.Time[j] - t >= PhaseHalfWindow - Margin) { after = true; break; }
+                }
+                if (!before || !after) continue; // 両端は分けない
+
+                if (max - min <= tolerance * speed) s.Phase[i] = MotionPhase.Steady;
+                else s.Phase[i] = alpha[i] * direction > 0 ? MotionPhase.Accel : MotionPhase.Decel;
+            }
         }
 
         // ① 1フレームごとの差
@@ -253,7 +341,7 @@ namespace DynamicHighlights.Core
         // =================================================================
 
         /// <summary>1回分の ω と α を、ある求め方で集計します。</summary>
-        public static MotionStats Summarize(MotionSeries series, MotionSource source)
+        public static MotionStats Summarize(MotionSeries series, MotionSource source, MotionPhase? phase = null)
         {
             var stats = new MotionStats();
             double[] omega = series.Omega[(int)source];
@@ -263,9 +351,15 @@ namespace DynamicHighlights.Core
             var values = new List<float>(); // |α| の一覧（中央値などを求める用）
             double sumOmega = 0, sumAlpha = 0, sumMoving = 0, sumSquare = 0;
             int moving = 0;
+            int divided = 0; // 区間が決まったフレーム数（割合の分母）
             for (int i = 0; i < series.Count; i++)
             {
                 if (!series.Used[i]) continue;
+                if (phase.HasValue)
+                {
+                    if (series.Phase[i] != MotionPhase.None) divided++;
+                    if (series.Phase[i] != phase.Value) continue;
+                }
                 double a = Math.Abs(alpha[i]);
                 values.Add((float)a);
                 sumOmega += Math.Abs(omega[i]);
@@ -279,6 +373,7 @@ namespace DynamicHighlights.Core
             }
 
             stats.FramesUsed = values.Count;
+            stats.TimeRatio = divided > 0 ? (double)values.Count / divided : 0;
             if (values.Count == 0) return stats;
             values.Sort();
             stats.MovingRatio = (double)moving / values.Count;
@@ -364,10 +459,12 @@ namespace DynamicHighlights.Core
         /// 計測フォルダの記録をすべて集計し直して、analysis と2つの summary を書きます。
         /// summary を Excel で開いたままだと書けないので、そのときは IOException になります。
         /// </summary>
-        public static List<LookTrialSummary> Aggregate(string folder, int frameCount, double halfWindow)
+        public static List<LookTrialSummary> Aggregate(string folder, int frameCount, double halfWindow,
+                                                       double steadyTolerance = DefaultSteadyTolerance)
         {
             List<LookRecording> recordings = ReadAll(folder);
             var summaries = new List<LookTrialSummary>();
+            var phases = new List<LookPhaseSummary>();
             if (recordings.Count == 0) return summaries;
 
             string analysisFolder = Path.Combine(folder, AnalysisFolder);
@@ -377,7 +474,7 @@ namespace DynamicHighlights.Core
 
             foreach (LookRecording recording in recordings)
             {
-                MotionSeries series = Compute(recording.Times, recording.Yaws, frameCount, halfWindow);
+                MotionSeries series = Compute(recording.Times, recording.Yaws, frameCount, halfWindow, steadyTolerance);
                 string name = recording.FileName.Replace("_frames.csv", "_analysis.csv");
                 Write(Path.Combine(analysisFolder, name), AnalysisLines(recording, series));
 
@@ -392,17 +489,32 @@ namespace DynamicHighlights.Core
                         Stats = Summarize(series, source),
                     });
                 }
+                foreach (MotionPhase phase in Phases)
+                {
+                    foreach (MotionSource source in Sources)
+                    {
+                        phases.Add(new LookPhaseSummary
+                        {
+                            Recording = recording,
+                            Phase = phase,
+                            Source = source,
+                            Stats = Summarize(series, source, phase),
+                        });
+                    }
+                }
             }
 
             Write(Path.Combine(folder, TrialsFile), TrialLines(summaries, halfWindow));
             Write(Path.Combine(folder, PatternsFile), PatternLines(summaries));
+            Write(Path.Combine(folder, PhaseTrialsFile), PhaseTrialLines(phases, halfWindow, steadyTolerance));
+            Write(Path.Combine(folder, PhasesFile), PhaseLines(phases));
             return summaries;
         }
 
         private static IEnumerable<string> AnalysisLines(LookRecording recording, MotionSeries series)
         {
             yield return "participant,pattern,trial,frame,time_s,r_deg," +
-                         "omega_raw,alpha_raw,omega_model,alpha_model,omega_smooth,alpha_smooth,used";
+                         "omega_raw,alpha_raw,omega_model,alpha_model,omega_smooth,alpha_smooth,used,phase";
             for (int i = 0; i < series.Count; i++)
             {
                 var cells = new List<string>
@@ -416,6 +528,7 @@ namespace DynamicHighlights.Core
                     cells.Add(Number(series.Alpha[(int)source][i], "F1"));
                 }
                 cells.Add(series.Used[i] ? "1" : "0");
+                cells.Add(series.Phase[i] == MotionPhase.None ? "" : Key(series.Phase[i]));
                 yield return string.Join(",", cells);
             }
         }
@@ -474,10 +587,85 @@ namespace DynamicHighlights.Core
             string.Join(",", participant, LookAroundPlan.Key(pattern), LookAroundPlan.Name(pattern), Key(source),
                         Int(participants), Int(trials), Cells(values));
 
+        // ---- 区間ごとの集計表 ----
+
+        /// <summary>CSV に書く区間の名前</summary>
+        public static string Key(MotionPhase phase) => phase.ToString().ToLowerInvariant();
+
+        /// <summary>区間の日本語の名前</summary>
+        public static string Name(MotionPhase phase)
+        {
+            switch (phase)
+            {
+                case MotionPhase.Still: return "停止";
+                case MotionPhase.Accel: return "加速中";
+                case MotionPhase.Steady: return "速度維持";
+                case MotionPhase.Decel: return "減速中";
+                default: return "";
+            }
+        }
+
+        private const string PhaseMetricHeader =
+            "time_ratio,frames,mean_abs_omega,mean_abs_alpha,median_abs_alpha,p95_abs_alpha";
+
+        private static readonly string[] PhaseFormats = { "F3", "F0", "F2", "F1", "F1", "F1" };
+
+        // その区間のフレームが無い回は、ω と α を空欄にする（平均に入れない）
+        private static double[] PhaseMetrics(LookPhaseSummary s)
+        {
+            bool any = s.Stats.FramesUsed > 0;
+            return new[]
+            {
+                s.Stats.TimeRatio, s.Stats.FramesUsed,
+                any ? s.Stats.MeanAbsOmega : double.NaN, any ? s.Stats.MeanAbsAlpha : double.NaN,
+                any ? s.Stats.MedianAbsAlpha : double.NaN, any ? s.Stats.P95AbsAlpha : double.NaN,
+            };
+        }
+
+        private static IEnumerable<string> PhaseTrialLines(List<LookPhaseSummary> phases, double halfWindow, double tolerance)
+        {
+            yield return "participant,pattern,pattern_ja,trial,order,phase,phase_ja,source,smooth_half_window_s,steady_tolerance," +
+                         PhaseMetricHeader + ",file";
+            foreach (LookPhaseSummary s in phases)
+            {
+                LookRecording r = s.Recording;
+                yield return string.Join(",", r.Participant, LookAroundPlan.Key(r.Pattern), LookAroundPlan.Name(r.Pattern),
+                    Int(r.Trial), Int(r.Order), Key(s.Phase), Name(s.Phase), Key(s.Source),
+                    Number(halfWindow, "0.###"), Number(tolerance, "0.###"),
+                    Cells(PhaseMetrics(s), PhaseFormats), r.FileName);
+            }
+        }
+
+        private static IEnumerable<string> PhaseLines(List<LookPhaseSummary> phases)
+        {
+            yield return "participant,pattern,pattern_ja,phase,phase_ja,source,participants,trials," + PhaseMetricHeader;
+            var rows = new List<(string Participant, LookPattern Pattern, MotionPhase Phase, MotionSource Source, int Trials, double[] Values)>();
+            foreach (var group in phases.GroupBy(s => (s.Recording.Participant, s.Recording.Pattern, s.Phase, s.Source)))
+            {
+                rows.Add((group.Key.Participant, group.Key.Pattern, group.Key.Phase, group.Key.Source, group.Count(),
+                          Mean(group.Select(PhaseMetrics).ToList())));
+            }
+
+            foreach (var row in rows.OrderBy(r => r.Participant, StringComparer.Ordinal)
+                                    .ThenBy(r => r.Pattern).ThenBy(r => Array.IndexOf(Phases, r.Phase)).ThenBy(r => r.Source))
+            {
+                yield return string.Join(",", row.Participant, LookAroundPlan.Key(row.Pattern), LookAroundPlan.Name(row.Pattern),
+                    Key(row.Phase), Name(row.Phase), Key(row.Source), "1", Int(row.Trials), Cells(row.Values, PhaseFormats));
+            }
+
+            foreach (var group in rows.GroupBy(r => (r.Pattern, r.Phase, r.Source))
+                                      .OrderBy(g => g.Key.Pattern).ThenBy(g => Array.IndexOf(Phases, g.Key.Phase)).ThenBy(g => g.Key.Source))
+            {
+                yield return string.Join(",", "ALL", LookAroundPlan.Key(group.Key.Pattern), LookAroundPlan.Name(group.Key.Pattern),
+                    Key(group.Key.Phase), Name(group.Key.Phase), Key(group.Key.Source), Int(group.Count()),
+                    Int(group.Sum(r => r.Trials)), Cells(Mean(group.Select(r => r.Values).ToList()), PhaseFormats));
+            }
+        }
+
         // 列ごとの平均（値が無い NaN は除く）
         private static double[] Mean(IList<double[]> rows)
         {
-            var result = new double[MetricFormats.Length];
+            var result = new double[rows[0].Length];
             for (int c = 0; c < result.Length; c++)
             {
                 var values = rows.Select(r => r[c]).Where(v => !double.IsNaN(v)).ToList();
@@ -486,8 +674,8 @@ namespace DynamicHighlights.Core
             return result;
         }
 
-        private static string Cells(double[] values) =>
-            string.Join(",", values.Select((v, i) => Number(v, MetricFormats[i])));
+        private static string Cells(double[] values, string[] formats = null) =>
+            string.Join(",", values.Select((v, i) => Number(v, (formats ?? MetricFormats)[i])));
 
         private static string Number(double value, string format) => double.IsNaN(value) ? "" : value.ToString(format, Invariant);
 

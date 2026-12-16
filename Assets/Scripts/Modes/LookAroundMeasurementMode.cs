@@ -15,7 +15,8 @@
 //
 // 【保存するもの】ExperimentData/LookAround/ の中
 //   raw/被験者ID_パターン_何回目_日時_frames.csv … 1回の計測の全フレーム（これが元データ。書き換えない）
-//   analysis/…_analysis.csv、summary_trials.csv、summary_patterns.csv … 1回終わるたびに作り直す
+//   analysis/…_analysis.csv、summary_trials.csv、summary_patterns.csv、
+//   summary_phases_trials.csv、summary_phases.csv（区間ごと） … 1回終わるたびに作り直す
 //   raw/excluded/ … 「取り直す」で使わないことにした記録
 //
 // 【途中で止めたとき】
@@ -247,7 +248,8 @@ namespace DynamicHighlights
             try
             {
                 _summaries = LookAroundAnalysis.Aggregate(OutputFolder, flow.config.velocityFrameCount,
-                                                          flow.config.lookAroundSmoothingHalfWindow);
+                                                          flow.config.lookAroundSmoothingHalfWindow,
+                                                          flow.config.lookAroundSteadyTolerance);
             }
             catch (IOException e)
             {

@@ -92,6 +92,33 @@ namespace DynamicHighlights.Tests
         }
 
         [Test]
+        public void 加速して一定になって減速する動きは_3つの区間に分かれる()
+        {
+            // 1秒停止 → 1秒で 0→60°/秒 → 2秒一定 → 1秒で減速 → 1秒停止
+            Func<double, double> yaw = t =>
+                t < 1 ? 0 :
+                t < 2 ? 30 * (t - 1) * (t - 1) :
+                t < 4 ? 30 + 60 * (t - 2) :
+                t < 5 ? 150 + 60 * (t - 4) - 30 * (t - 4) * (t - 4) : 180;
+            (List<double> times, List<float> yaws) = Make(yaw, 6.0);
+            MotionSeries series = LookAroundAnalysis.Compute(times, yaws, 5, 0.1);
+
+            MotionPhase At(double seconds) => series.Phase[(int)Math.Round(seconds / Frame)];
+            Assert.AreEqual(MotionPhase.Still, At(0.5));
+            Assert.AreEqual(MotionPhase.Accel, At(1.5));
+            Assert.AreEqual(MotionPhase.Steady, At(3.0));
+            Assert.AreEqual(MotionPhase.Decel, At(4.5));
+            Assert.AreEqual(MotionPhase.Still, At(5.5));
+
+            // 4つの区間の時間の割合を足すと 1 になる
+            double total = new[] { MotionPhase.Still, MotionPhase.Accel, MotionPhase.Steady, MotionPhase.Decel }
+                .Sum(p => LookAroundAnalysis.Summarize(series, MotionSource.Smooth, p).TimeRatio);
+            Assert.AreEqual(1.0, total, 1e-9);
+            Assert.AreEqual(60.0, LookAroundAnalysis.Summarize(series, MotionSource.Smooth, MotionPhase.Accel).MeanAbsAlpha, 6.0);
+            Assert.Less(LookAroundAnalysis.Summarize(series, MotionSource.Smooth, MotionPhase.Steady).MeanAbsAlpha, 10.0); // 境目の加減速が少し入る
+        }
+
+        [Test]
         public void 記録ファイルを集計すると_summaryができる()
         {
             string folder = Path.Combine(Path.GetTempPath(), "LookAroundTest_" + Guid.NewGuid().ToString("N"));
@@ -119,6 +146,14 @@ namespace DynamicHighlights.Tests
                 Assert.AreEqual(200.0, double.Parse(all[Array.IndexOf(header, "mean_abs_alpha")],
                                                     System.Globalization.CultureInfo.InvariantCulture), 3.0);
                 Assert.AreEqual(2, Directory.GetFiles(Path.Combine(folder, LookAroundAnalysis.AnalysisFolder)).Length);
+
+                // 区間ごとの表：2回 × 4区間 × 3通り、平均は（2人 + 全員）× 4区間 × 3通り
+                string[] phaseTrials = File.ReadAllLines(Path.Combine(folder, LookAroundAnalysis.PhaseTrialsFile));
+                string[] phases = File.ReadAllLines(Path.Combine(folder, LookAroundAnalysis.PhasesFile));
+                Assert.AreEqual(1 + 2 * 4 * 3, phaseTrials.Length);
+                Assert.AreEqual(1 + 3 * 4 * 3, phases.Length);
+                foreach (string line in phaseTrials) Assert.AreEqual(phaseTrials[0].Split(',').Length, line.Split(',').Length);
+                foreach (string line in phases) Assert.AreEqual(phases[0].Split(',').Length, line.Split(',').Length);
             }
             finally
             {

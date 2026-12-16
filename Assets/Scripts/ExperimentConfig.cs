@@ -133,6 +133,10 @@ namespace DynamicHighlights
         [Range(0.03f, 0.5f)]
         public float lookAroundSmoothingHalfWindow = 0.1f;
 
+        [Tooltip("区間の分け方：0.2 秒間の速さの変化が、いまの速さのこの割合以内なら「速度維持」にします（それ以外は加速中・減速中）。")]
+        [Range(0.05f, 0.5f)]
+        public float lookAroundSteadyTolerance = 0.2f;
+
         // -----------------------------------------------------------------
         [Header("■ 試行のパターン（角度は正面からの大きさ [度]。左右は試行ごとに交互）")]
 

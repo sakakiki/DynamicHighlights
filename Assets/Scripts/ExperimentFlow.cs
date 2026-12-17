@@ -175,7 +175,7 @@ namespace DynamicHighlights
             }
 
             // O キー：ω の揺れを取るフィルタ（One Euro）のオン・オフ（体験して比べる用。どの状態でも使える）
-            if (keyboard.oKey.wasPressedThisFrame)
+            if (keyboard.oKey.wasPressedThisFrame && GUIUtility.keyboardControl == 0) // 被験者ID などの入力中は切り替えない
             {
                 controller.OmegaFilterOverride = !controller.OmegaFilterEnabled;
             }

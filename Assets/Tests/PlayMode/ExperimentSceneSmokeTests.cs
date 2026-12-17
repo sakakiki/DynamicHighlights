@@ -165,6 +165,7 @@ namespace DynamicHighlights.Tests
             foreach (CandidateEvaluationMode mode in new[] { _flow.candidateMode, _flow.rateLimitMode })
             {
                 _flow.BeginTrialRun(mode);
+                _controller.OmegaFilterOverride = true; // 体験中に O キーで入れた
                 for (int set = 0; set < 2; set++)
                 {
                     for (int i = 0; i < 6; i++)
@@ -180,6 +181,7 @@ namespace DynamicHighlights.Tests
                 Assert.IsFalse(Directory.Exists(folder), mode.ModeName + "で何も作らない");
                 mode.End();
                 Assert.IsFalse(_flow.IsTrialRun, "終了すると記録する状態に戻る");
+                Assert.IsNull(_controller.OmegaFilterOverride, "体験で入れたフィルタは残らない");
             }
 
             // 体験の後の本番は、ふつうに記録される

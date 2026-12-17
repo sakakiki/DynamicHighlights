@@ -276,9 +276,19 @@ namespace DynamicHighlights
             _trials.Clear();
             _trialIndex = 0;
             _lastSavedMessage = "";
-            logger.RecordingEnabled = true;
+            FinishTrialRun();
             ResetScene();
             ShowPreparingMessage();
+        }
+
+        /// <summary>
+        /// 記録する状態に戻します。体験だけのときは、O キーで切り替えた ω のフィルタも設定の値に戻します
+        /// （体験で入れたフィルタが、その後のデータを取る回に残らないように）。
+        /// </summary>
+        public void FinishTrialRun()
+        {
+            if (IsTrialRun) controller.OmegaFilterOverride = null;
+            logger.RecordingEnabled = true;
         }
 
         private void StartExperiment()

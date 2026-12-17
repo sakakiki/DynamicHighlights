@@ -111,6 +111,33 @@ namespace DynamicHighlights.Tests
         }
 
         [UnityTest]
+        public IEnumerator ωのフィルタをオンにするとsに使うωだけがならされる()
+        {
+            _headPose.SetSimulatedRotation(0f);
+            _controller.Recenter();
+            yield return null;
+            _controller.SetCondition(ViewingCondition.DynamicControl);
+
+            _controller.OmegaFilterOverride = false;
+            yield return TurnTo(10f);
+            Assert.AreEqual(_controller.Omega, _controller.ControlOmega, "オフなら同じ");
+
+            _controller.OmegaFilterOverride = true;
+            _headPose.SetSimulatedRotation(0f);
+            _controller.Recenter();
+            yield return Wait(10);
+            for (int i = 1; i <= 10; i++) // 回し始め：フィルタをかけた値は、少し遅れて小さい
+            {
+                _headPose.SetSimulatedRotation(i * 2f);
+                yield return null;
+            }
+            Assert.Greater(_controller.Omega, 0f);
+            Assert.Less(_controller.ControlOmega, _controller.Omega);
+            Assert.AreEqual(_flow.config.oneEuroMinCutoff, _controller.OmegaFilterMinCutoffInUse);
+            _controller.OmegaFilterOverride = null;
+        }
+
+        [UnityTest]
         public IEnumerator 一試行を実行するとCSVが保存される()
         {
             // テスト用のフォルダに保存し、終わったら消す

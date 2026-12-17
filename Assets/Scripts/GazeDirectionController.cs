@@ -7,7 +7,8 @@
 //     ① HMD の向きを読む                     （HeadPoseSource）
 //     ② 実視線方向 r を求める                 （開始時の正面を 0° とした角度）
 //     ③ 角速度 ω を求める                     （AngularVelocityEstimator：直近 N フレームの単純平均。元研究と同じ）
-//     ④ 傾き s を決める                       （条件によって 1 / s_ref / s(ω)）
+//     ④ 傾き s を決める                       （条件によって 1 / s_ref / s(ω)。設定でオンなら、ω の揺れを
+//                                              One Euro フィルタで取ってから s を決める）
 //     ⑤ 仮想視線方向 v を求める               （HighlightMapping：スライド5の折れ線）
 //     ⑥ カメラを「v の方向」に向ける
 //
@@ -42,6 +43,7 @@
 //   ・HighlightMapping     … 数式（スライド4・5・7）
 //   ・AngularVelocityEstimator … 角速度 ω の推定
 //   ・SlopeSmoother / SlopeRateLimiter … s の変化を滑らかにする（τ）／速さに上限をつける（L）
+//   ・OneEuroFilter            … s を決める前に、ω の細かい揺れを取る
 //   ・ExperimentFlow       … 条件の切り替え（SetCondition）とリセンター（Recenter）を呼ぶ
 //   ・ExperimentLogger / DebugHud … RealYaw, VirtualYaw, Omega, Slope などを読む
 // =====================================================================
@@ -94,6 +96,28 @@ namespace DynamicHighlights
         /// 角速度 ω [度/秒]。HMD を使っているときは、r と同じ「表示時刻」（Core/DisplayClock.cs）で求めます。
         /// </summary>
         public float Omega { get; private set; }
+
+        /// <summary>
+        /// s を決めるのに使う ω [度/秒]。One Euro フィルタがオンならフィルタをかけた値、オフなら Omega と同じ。
+        /// （Omega はフィルタをかける前の N フレーム平均のまま。頭の動きの計測はそちらを使う）
+        /// </summary>
+        public float ControlOmega { get; private set; }
+
+        // ω の揺れを取るフィルタ（オンのときだけ持つ）
+        private OneEuroFilter _omegaFilter;
+
+        /// <summary>
+        /// 設定の useOmegaOneEuro を一時的に変えるための上書き値（体験して比べるときに O キーで切り替える）。
+        /// null なら設定の値。
+        /// </summary>
+        public bool? OmegaFilterOverride { get; set; }
+
+        /// <summary>いま ω のフィルタをかける設定になっているか</summary>
+        public bool OmegaFilterEnabled => OmegaFilterOverride ?? (config != null && config.useOmegaOneEuro);
+
+        /// <summary>いまかけているフィルタの f_min [Hz] と β（かけていないときは 0）。ログに書く。</summary>
+        public float OmegaFilterMinCutoffInUse => _omegaFilter != null ? _omegaFilter.MinCutoff : 0f;
+        public float OmegaFilterBetaInUse => _omegaFilter != null ? _omegaFilter.Beta : 0f;
 
         /// <summary>ω を求めたときの時刻 [秒]（表示時刻か Unity の時刻か は UsesDisplayTime で分かる）</summary>
         public double OmegaTime { get; private set; }
@@ -323,6 +347,8 @@ namespace DynamicHighlights
                 VirtualYaw = 0f;
                 _estimator.Reset();
                 Omega = 0f;
+                ControlOmega = 0f;
+                _omegaFilter?.Reset();
                 _unityTimeEstimator.Reset();
                 OmegaUnityTime = 0f;
                 _lastUnitySampleTime = double.NegativeInfinity;
@@ -354,6 +380,7 @@ namespace DynamicHighlights
                     // 時刻の基準が変わった（HMD をつないだ・外した）ので、角速度の計算はやり直す
                     _estimator.Reset();
                     Omega = 0f;
+                    _omegaFilter?.Reset();
                     _lastSampleTime = double.NegativeInfinity;
                     _slopeSmoother?.Reset(); // 時刻の基準が変わるので、s の平滑化も始め直す
                     _rateLimiter?.Reset();
@@ -396,7 +423,8 @@ namespace DynamicHighlights
 
                 // ---- ④ 傾き s を決める ----
                 // ω が同じでも、一時停止中に条件を切り替えたときに s が変わるように、毎フレーム計算し直す
-                SlopeTarget = ComputeSlope(Omega);
+                ControlOmega = FilterOmega(Omega);
+                SlopeTarget = ComputeSlope(ControlOmega);
                 // 動的制御で slopeSmoothingSeconds > 0 のときだけ、s の変化を滑らかにする（それ以外は SlopeTarget のまま）
                 // 上限 L があるとき（L の比較の試行）は、s の変化の速さも抑える
                 Slope = LimitSlope(SmoothSlope(SlopeTarget));
@@ -412,6 +440,26 @@ namespace DynamicHighlights
             // クォータニオン同士の掛け算 A * B は「B の回転をしてから A の回転をする」という意味。
             float yawCorrection = VirtualYaw - r - _startYawRaw;
             viewCamera.localRotation = Quaternion.AngleAxis(yawCorrection, Vector3.up) * rawRotation;
+        }
+
+        /// <summary>
+        /// 設定（または O キー）でオンのとき、ω の細かい揺れを One Euro フィルタで取ります（Core/OneEuroFilter.cs）。
+        /// ω は条件に関係なく求めているので、どの条件でもかけ続けます。
+        /// </summary>
+        private float FilterOmega(float omega)
+        {
+            if (!OmegaFilterEnabled)
+            {
+                _omegaFilter = null; // 次にオンにしたときは、そのときの ω から始める
+                return omega;
+            }
+
+            if (_omegaFilter == null || !Mathf.Approximately(_omegaFilter.MinCutoff, config.oneEuroMinCutoff) ||
+                !Mathf.Approximately(_omegaFilter.Beta, config.oneEuroBeta))
+            {
+                _omegaFilter = new OneEuroFilter(config.oneEuroMinCutoff, config.oneEuroBeta);
+            }
+            return _omegaFilter.Step(omega, OmegaTime);
         }
 
         /// <summary>

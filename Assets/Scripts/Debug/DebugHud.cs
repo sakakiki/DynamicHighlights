@@ -82,6 +82,7 @@ namespace DynamicHighlights
             GUILayout.Label($"条件：{ExperimentFlow.DescribeCondition(controller.condition)}", style);
             GUILayout.Label($"r = {controller.RealYaw,7:F1}°   v = {controller.VirtualYaw,7:F1}°", style);
             GUILayout.Label($"v − r = {controller.Offset,6:F1}°   ω = {controller.Omega,7:F1}°/s", style);
+            if (controller.OmegaFilterEnabled) GUILayout.Label($"s に使う ω（One Euro 後）= {controller.ControlOmega,7:F1}°/s", style);
             GUILayout.Label($"s = {controller.Slope:F3}   c = {controller.ControlStrength:F2}", style);
             if (controller.condition == ViewingCondition.DynamicControl)
             {

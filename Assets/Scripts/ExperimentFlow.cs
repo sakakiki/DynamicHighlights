@@ -29,6 +29,7 @@
 // 【実験者のキー操作】
 //   Space … 試行の開始 / 終了
 //   R     … リセンター（いま向いている方向を正面にする）
+//   O     … ω の揺れを取るフィルタ（One Euro）のオン・オフ（体験して比べる用）
 //   1/2/3 … 待機中に、いまのセットの残りの試行の条件を強制的に変える（動作確認用）
 //            1 = 通常（制御なし）、2 = 先行研究、3 = 動的制御（押すたびに影響度 k が次の値になる）
 //
@@ -171,6 +172,12 @@ namespace DynamicHighlights
             if (keyboard.rKey.wasPressedThisFrame)
             {
                 controller.Recenter();
+            }
+
+            // O キー：ω の揺れを取るフィルタ（One Euro）のオン・オフ（体験して比べる用。どの状態でも使える）
+            if (keyboard.oKey.wasPressedThisFrame)
+            {
+                controller.OmegaFilterOverride = !controller.OmegaFilterEnabled;
             }
 
             // 追加モードが動いている間は、実験の操作は受け付けない（モードが自分で入力を読む）
@@ -459,6 +466,7 @@ namespace DynamicHighlights
                 active.DrawPanel();
                 GUILayout.Space(8);
                 if (GUILayout.Button("このモードを終了（Setup に戻る）", GUILayout.Height(32))) active.End();
+                DrawOmegaFilterState();
                 GUILayout.FlexibleSpace();
                 GUILayout.EndArea();
                 return;
@@ -493,9 +501,19 @@ namespace DynamicHighlights
             }
 
             GUILayout.FlexibleSpace();
+            DrawOmegaFilterState();
             GUILayout.Label("Space：開始/終了　R：リセンター\n1/2/3：このセットの条件を変更（待機中・動作確認用）\nH：デバッグ表示の切り替え",
                 new GUIStyle(GUI.skin.label) { fontSize = 13 });
             GUILayout.EndArea();
+        }
+
+        /// <summary>ω のフィルタがオンかオフかを出します（切り替えたまま忘れないように、オンのときは色を変える）。</summary>
+        private void DrawOmegaFilterState()
+        {
+            bool on = controller.OmegaFilterEnabled;
+            var style = new GUIStyle(GUI.skin.label) { fontSize = 14, fontStyle = on ? FontStyle.Bold : FontStyle.Normal };
+            if (on) style.normal.textColor = Color.yellow;
+            GUILayout.Label($"ω フィルタ（One Euro）：{(on ? "オン" : "オフ")}　O キーで切り替え", style);
         }
 
         private void DrawSetupPanel()

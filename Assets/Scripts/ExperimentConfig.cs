@@ -97,6 +97,11 @@ namespace DynamicHighlights
         [Tooltip("L の候補を比べるときに固定する、角速度の影響度 k（(1 − s_ref)/ω_std 以上）。")]
         public float rateLimitInfluence = 0.02f;
 
+        [Tooltip("本実験と k の比較の動的制御にかける、s の変化の速さの上限 L [1/秒]。0 はかけない（いままでと同じ）。\n" +
+                 "L の比較で決めた値を入れます。L の比較の試行には影響しません（そちらは Candidate Rate Limits）。")]
+        [Min(0f)]
+        public float fixedRateLimit = 0f;
+
         [Tooltip("候補を何周評価するか（k の比較と L の比較の両方で使います）。1周の中では同じ候補は2回出ません。")]
         [Range(1, 5)]
         public int candidateRounds = 2;

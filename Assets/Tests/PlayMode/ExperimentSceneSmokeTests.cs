@@ -194,6 +194,60 @@ namespace DynamicHighlights.Tests
         }
 
         [UnityTest]
+        public IEnumerator 固定の上限Lは本実験とkの比較の動的制御だけにかかる()
+        {
+            // 設定ファイルの値は変えずに、テストの中だけで上書きする
+            ExperimentConfig config = Object.Instantiate(_flow.config);
+            config.fixedRateLimit = 1.5f;
+            _flow.config = config;
+            _controller.config = config;
+            _flow.participantId = "P01";
+
+            // 本実験：動的制御の試行だけに L がかかる
+            _flow.BeginTrialRun();
+            int dynamicTrials = 0;
+            while (_flow.CurrentState == ExperimentFlow.State.Ready)
+            {
+                PlannedTrial trial = _flow.CurrentTrial;
+                _flow.StartTrial();
+                bool dynamic = trial.Condition == ViewingCondition.DynamicControl;
+                if (dynamic) dynamicTrials++;
+                Assert.AreEqual(dynamic ? 1.5f : (float?)null, _controller.RateLimitOverride, trial.Condition.ToString());
+                _flow.EndTrial();
+            }
+            Assert.Greater(dynamicTrials, 0);
+            _flow.EndExperiment();
+
+            // k の比較：基準（制御なし）にはかけず、候補にはかける
+            CandidateEvaluationMode mode = _flow.candidateMode;
+            _flow.BeginTrialRun(mode);
+            for (int i = 0; i < 6; i++)
+            {
+                mode.StartTrial();
+                Assert.IsNull(_controller.RateLimitOverride);
+                mode.EndTrial();
+            }
+            mode.StartTrial();
+            yield return null;
+            Assert.AreEqual(1.5f, _controller.RateLimitOverride);
+            mode.End();
+
+            // L の比較：固定の L ではなく、比べる候補の値を使う
+            _flow.BeginTrialRun(_flow.rateLimitMode);
+            for (int i = 0; i < 6; i++)
+            {
+                _flow.rateLimitMode.StartTrial();
+                _flow.rateLimitMode.EndTrial();
+            }
+            _flow.rateLimitMode.StartTrial();
+            yield return null;
+            CollectionAssert.Contains(config.candidateRateLimits, _controller.RateLimitOverride.Value);
+            _flow.rateLimitMode.End();
+
+            Object.Destroy(config);
+        }
+
+        [UnityTest]
         public IEnumerator 一試行を実行するとCSVが保存される()
         {
             // テスト用のフォルダに保存し、終わったら消す

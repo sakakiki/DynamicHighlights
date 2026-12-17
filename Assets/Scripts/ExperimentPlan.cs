@@ -105,7 +105,9 @@ namespace DynamicHighlights
         public float? Influence;
 
         /// <summary>
-        /// s の変化の速さの上限 L [1/秒]（線形モデルの比較の試行だけ値がある。負なら無制限。null なら比較の試行ではない）
+        /// s の変化の速さの上限 L [1/秒]（null なら上限なし。負なら L の比較の「無制限」）。
+        /// L の比較の試行は作るときに値が入る。本実験と k の比較の動的制御の試行には、
+        /// 設定の固定の L（Fixed Rate Limit）が試行の開始時に入る。
         /// </summary>
         public float? RateLimit;
 

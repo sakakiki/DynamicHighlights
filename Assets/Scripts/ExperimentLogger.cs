@@ -181,7 +181,7 @@ namespace DynamicHighlights
                 // 傾き s の平滑化（2026-12-15）：滑らかにする前の目標の s と、そのときの時定数 τ（0 なら平滑化なし）
                 controller.SlopeTarget,
                 controller.SmoothingSecondsInUse,
-                // s の変化の速さの上限 L（2026-12-16）。0 なら上限なし
+                // s の変化の速さの上限 L（2026-12-16。2026-12-17 から本実験・k の比較の固定の L も入る）。0 なら上限なし
                 controller.RateLimitInUse,
                 // ω のフィルタ（2026-12-17）：s を決めるのに使った ω と、そのときの f_min・β（オフなら 0）
                 controller.ControlOmega,
@@ -222,7 +222,7 @@ namespace DynamicHighlights
                     writer.WriteLine(
                         "participant,trial,set,trial_in_set,is_practice,pattern,condition,influence_k,width_reference,side," +
                         "highlight_yaw_deg,object_yaw_deg,target_id,is_intended,first_reach_s,dwell_s," +
-                        "trial_duration_s,w_deg,s_ref,omega_std_deg_per_s,N,bezier_L_deg,frames_file");
+                        "trial_duration_s,w_deg,s_ref,omega_std_deg_per_s,N,bezier_L_deg,frames_file,slope_rate_limit");
                 }
 
                 // 鑑賞対象（青い箱）を置かない「見どころの鑑賞」パターンでは、object_yaw_deg は空欄にする
@@ -233,7 +233,7 @@ namespace DynamicHighlights
                     bool isIntended = target.targetId == trial.IntendedTargetId; // この試行で見てもらう対象か
                     writer.WriteLine(string.Format(Invariant,
                         "{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10:F1},{11},{12},{13},{14:F3},{15:F3},{16:F3}," +
-                        "{17},{18},{19},{20},{21},{22}",
+                        "{17},{18},{19},{20},{21},{22},{23:0.###}",
                         _participantId,
                         trial.Number,
                         trial.SetNumber,
@@ -256,7 +256,8 @@ namespace DynamicHighlights
                         config.OmegaStd,
                         config.velocityFrameCount,
                         config.L,
-                        framesFileName));
+                        framesFileName,
+                        trial.RateLimit > 0f ? trial.RateLimit.Value : 0f)); // 0 = 上限なし
                 }
             }
         }

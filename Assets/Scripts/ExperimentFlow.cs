@@ -407,8 +407,13 @@ namespace DynamicHighlights
             controller.PhiOverride = trial.HighlightYaw;
             controller.InfluenceOverride = trial.Influence;
             controller.WidthReferenceOverride = trial.WidthReference; // 幅を v と r のどちらで固定するか
-            controller.RateLimitOverride = trial.RateLimit; // L の比較の試行だけ値がある
-            controller.SmoothingOverride = trial.RateLimit.HasValue ? 0f : (float?)null; // L の比較では τ を使わない
+            // 固定の上限 L（本実験と k の比較の動的制御）。L の比較の試行は値が決まっているので、そのまま使う
+            if (!trial.RateLimit.HasValue && trial.Condition == ViewingCondition.DynamicControl && config.fixedRateLimit > 0f)
+            {
+                trial.RateLimit = config.fixedRateLimit; // 記録（ファイル名・まとめ）にも残る
+            }
+            controller.RateLimitOverride = trial.RateLimit;
+            controller.SmoothingOverride = trial.RateLimit.HasValue ? 0f : (float?)null; // 上限 L をかけるときは τ を使わない
             controller.SetCondition(trial.Condition);
 
             // ② オブジェクトを置いて表示する
@@ -526,6 +531,12 @@ namespace DynamicHighlights
         {
             GUILayout.Label("<b>実験者パネル</b>", new GUIStyle(GUI.skin.label) { richText = true, fontSize = 18 });
             DrawOmegaFilterState(); // スクロールしなくても見えるように、いちばん上に出す
+            if (config != null)
+            {
+                GUILayout.Label("固定の上限 L（本実験・k の比較）：" +
+                                (config.fixedRateLimit > 0f ? $"{config.fixedRateLimit:0.###} /秒" : "なし"),
+                    new GUIStyle(GUI.skin.label) { fontSize = 14 });
+            }
 
             if (IsTrialRun)
             {

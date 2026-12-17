@@ -134,6 +134,7 @@ namespace DynamicHighlights
         private float _trialTime;     // 試行開始からの経過時間 [秒]
         private string _gazedTargetId = ""; // いま見ているオブジェクト
         private string _lastSavedMessage = "";
+        private Vector2 _panelScroll; // 実験者パネルのスクロール位置
 
         // =================================================================
         // Unity が自動で呼ぶ関数
@@ -514,7 +515,17 @@ namespace DynamicHighlights
             GUI.skin.textField.fontSize = 16;
 
             GUILayout.BeginArea(new Rect(10, 10, 460, Screen.height - 20), GUI.skin.box);
+            // 画面が小さいと下が切れるので、はみ出すときは縦にスクロールできるようにする（横は出さない）
+            _panelScroll = GUILayout.BeginScrollView(_panelScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar);
+            DrawPanelContents();
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+        }
+
+        private void DrawPanelContents()
+        {
             GUILayout.Label("<b>実験者パネル</b>", new GUIStyle(GUI.skin.label) { richText = true, fontSize = 18 });
+            DrawOmegaFilterState(); // スクロールしなくても見えるように、いちばん上に出す
 
             if (IsTrialRun)
             {
@@ -530,9 +541,6 @@ namespace DynamicHighlights
                 active.DrawPanel();
                 GUILayout.Space(8);
                 if (GUILayout.Button("このモードを終了（Setup に戻る）", GUILayout.Height(32))) active.End();
-                DrawOmegaFilterState();
-                GUILayout.FlexibleSpace();
-                GUILayout.EndArea();
                 return;
             }
 
@@ -564,11 +572,9 @@ namespace DynamicHighlights
                 GUILayout.Label(_lastSavedMessage, new GUIStyle(GUI.skin.label) { fontSize = 12, wordWrap = true });
             }
 
-            GUILayout.FlexibleSpace();
-            DrawOmegaFilterState();
+            GUILayout.Space(8);
             GUILayout.Label("Space：開始/終了　R：リセンター\n1/2/3：このセットの条件を変更（待機中・動作確認用）\nH：デバッグ表示の切り替え",
                 new GUIStyle(GUI.skin.label) { fontSize = 13 });
-            GUILayout.EndArea();
         }
 
         /// <summary>ω のフィルタがオンかオフかを出します（切り替えたまま忘れないように、オンのときは色を変える）。</summary>

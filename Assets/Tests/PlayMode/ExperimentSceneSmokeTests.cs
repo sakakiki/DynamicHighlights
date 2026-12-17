@@ -126,12 +126,12 @@ namespace DynamicHighlights.Tests
             _headPose.SetSimulatedRotation(0f);
             _controller.Recenter();
             yield return Wait(10);
-            for (int i = 1; i <= 10; i++) // 回し始め：フィルタをかけた値は、少し遅れて小さい
-            {
-                _headPose.SetSimulatedRotation(i * 2f);
-                yield return null;
-            }
+            // 回し始めの1フレーム：直前の出力は 0 なので、フィルタをかけた値は 0 と ω の間になる
+            // （何フレームも後で比べると、フレーム時間のばらつきで大小が入れ替わることがある）
+            _headPose.SetSimulatedRotation(2f);
+            yield return null;
             Assert.Greater(_controller.Omega, 0f);
+            Assert.Greater(_controller.ControlOmega, 0f);
             Assert.Less(_controller.ControlOmega, _controller.Omega);
             Assert.AreEqual(_flow.config.oneEuroMinCutoff, _controller.OmegaFilterMinCutoffInUse);
             _controller.OmegaFilterOverride = null;

@@ -92,7 +92,7 @@ namespace DynamicHighlights
         [Tooltip("「線形の上限 L 候補値評価モード」で試す、傾き s の変化の速さの上限 L [1/秒] の一覧。\n" +
                  "s は 1 秒あたり L までしか変わりません（L=3 なら、72Hz で 1 フレーム 0.042 まで。0.45 の変化に 0.15 秒）。\n" +
                  "小さいほど飛びは小さく、遅れは大きくなります。負の値は「無制限」（いままでの動的制御）です。0 は使えません。")]
-        public float[] candidateRateLimits = { 1.5f, 3f, -1f };
+        public float[] candidateRateLimits = { 1f, 2f, 3f, -1f };
 
         [Tooltip("L の候補を比べるときに固定する、角速度の影響度 k（(1 − s_ref)/ω_std 以上）。")]
         public float rateLimitInfluence = 0.02f;

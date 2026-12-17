@@ -138,6 +138,60 @@ namespace DynamicHighlights.Tests
         }
 
         [UnityTest]
+        public IEnumerator 体験のみでは本番と同じ流れで何も保存されない()
+        {
+            _flow.logger.outputFolderName = TestFolder;
+            string folder = _flow.logger.OutputDirectory;
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            _flow.participantId = "P01";
+
+            // 本番の流れ：練習から最後の試行まで
+            _flow.BeginTrialRun();
+            int trials = 0;
+            while (_flow.CurrentState == ExperimentFlow.State.Ready)
+            {
+                _flow.StartTrial();
+                if (trials % 10 == 0) yield return null;
+                _flow.EndTrial();
+                trials++;
+            }
+            Assert.AreEqual(ExperimentFlow.State.Finished, _flow.CurrentState);
+            Assert.AreEqual(_flow.TrialCount, trials);
+            Assert.IsFalse(Directory.Exists(folder), "本番の流れでフォルダもファイルも作らない");
+            _flow.EndExperiment();
+            Assert.IsFalse(_flow.IsTrialRun);
+
+            // k の比較と L の比較：基準と候補1つ分
+            foreach (CandidateEvaluationMode mode in new[] { _flow.candidateMode, _flow.rateLimitMode })
+            {
+                _flow.BeginTrialRun(mode);
+                for (int set = 0; set < 2; set++)
+                {
+                    for (int i = 0; i < 6; i++)
+                    {
+                        mode.StartTrial();
+                        yield return null;
+                        mode.EndTrial();
+                    }
+                }
+                Assert.AreEqual(CandidateEvaluationMode.Phase.Scoring, mode.CurrentPhase);
+                mode.ConfirmScore();
+                Assert.AreEqual("", mode.ScoreFilePath);
+                Assert.IsFalse(Directory.Exists(folder), mode.ModeName + "で何も作らない");
+                mode.End();
+                Assert.IsFalse(_flow.IsTrialRun, "終了すると記録する状態に戻る");
+            }
+
+            // 体験の後の本番は、ふつうに記録される
+            _flow.BeginExperiment();
+            _flow.StartTrial();
+            yield return null;
+            _flow.EndTrial();
+            Assert.IsNotEmpty(Directory.GetFiles(folder, "*_frames.csv"));
+            Assert.IsNotEmpty(Directory.GetFiles(folder, "*_summary.csv"));
+        }
+
+        [UnityTest]
         public IEnumerator 一試行を実行するとCSVが保存される()
         {
             // テスト用のフォルダに保存し、終わったら消す

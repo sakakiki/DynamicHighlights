@@ -33,6 +33,10 @@
 //   1/2/3 … 待機中に、いまのセットの残りの試行の条件を強制的に変える（動作確認用）
 //            1 = 通常（制御なし）、2 = 先行研究、3 = 動的制御（押すたびに影響度 k が次の値になる）
 //
+// 【体験のみ（記録を残さない）】
+//   Setup 画面の「体験のみ」のボタンから、本番・k の比較・L の比較を、同じ流れで記録なしで体験できます。
+//   ExperimentLogger.RecordingEnabled を false にして始め、Setup に戻ると true に戻します。
+//
 // 【試行の準備は他のモードでも使う】
 //   Setup 画面から追加モード（頭の動きの計測など。Scripts/Modes/）も始められます。モードが動いている間は
 //   実験の操作を受け付けず、実験者パネルはそのモードの画面になります。
@@ -109,6 +113,9 @@ namespace DynamicHighlights
 
         /// <summary>いまの状態</summary>
         public State CurrentState { get; private set; } = State.Setup;
+
+        /// <summary>体験だけ（記録を残さない）で動いているか</summary>
+        public bool IsTrialRun => logger != null && !logger.RecordingEnabled;
 
         /// <summary>いまの試行（または次に行う試行）。Setup 中は null</summary>
         public PlannedTrial CurrentTrial =>
@@ -237,6 +244,46 @@ namespace DynamicHighlights
         /// </summary>
         public void BeginExperiment()
         {
+            logger.RecordingEnabled = true;
+            StartExperiment();
+        }
+
+        /// <summary>本番と同じ流れを、記録を残さずに始めます（体験用）。</summary>
+        public void BeginTrialRun()
+        {
+            logger.RecordingEnabled = false;
+            StartExperiment();
+        }
+
+        /// <summary>影響度 k・上限 L の比較を、記録を残さずに始めます（体験用）。</summary>
+        public void BeginTrialRun(CandidateEvaluationMode mode)
+        {
+            StartMode(mode, record: false);
+        }
+
+        private void StartMode(ExperimentModeBase mode, bool record)
+        {
+            GUIUtility.keyboardControl = 0; // ID の入力欄の選択を外す（外さないと O キーが効かないまま）
+            logger.RecordingEnabled = record;
+            _lastSavedMessage = "";
+            mode.Begin();
+        }
+
+        /// <summary>試行の流れを終えて、Setup 画面に戻ります。</summary>
+        public void EndExperiment()
+        {
+            CurrentState = State.Setup;
+            _trials.Clear();
+            _trialIndex = 0;
+            _lastSavedMessage = "";
+            logger.RecordingEnabled = true;
+            ResetScene();
+            ShowPreparingMessage();
+        }
+
+        private void StartExperiment()
+        {
+            GUIUtility.keyboardControl = 0; // ID の入力欄の選択を外す（外さないと O キーが効かないまま）
             _trials = ExperimentPlan.Build(participantId, config);
 
             _trialIndex = 0;
@@ -313,7 +360,7 @@ namespace DynamicHighlights
 
             PlannedTrial finished = CurrentTrial;
             logger.EndTrial(finished, VisibleTargets, _trialTime, config);
-            _lastSavedMessage = $"保存しました：{logger.LastFramesFilePath}";
+            _lastSavedMessage = IsTrialRun ? "" : $"保存しました：{logger.LastFramesFilePath}";
 
             _trialIndex++;
             if (_trialIndex < _trials.Count)
@@ -459,6 +506,13 @@ namespace DynamicHighlights
             GUILayout.BeginArea(new Rect(10, 10, 460, Screen.height - 20), GUI.skin.box);
             GUILayout.Label("<b>実験者パネル</b>", new GUIStyle(GUI.skin.label) { richText = true, fontSize = 18 });
 
+            if (IsTrialRun)
+            {
+                var banner = new GUIStyle(GUI.skin.label) { fontSize = 18, fontStyle = FontStyle.Bold };
+                banner.normal.textColor = Color.yellow;
+                GUILayout.Label("体験のみ：記録は残りません", banner);
+            }
+
             // 追加モードが動いている間は、そのモードの画面を出す
             ExperimentModeBase active = ActiveMode;
             if (active != null)
@@ -481,15 +535,15 @@ namespace DynamicHighlights
                 case State.Ready:
                 case State.Running:
                     DrawTrialPanel();
+                    if (IsTrialRun && GUILayout.Button("体験を終了（Setup に戻る）", GUILayout.Height(32))) EndExperiment();
                     break;
 
                 case State.Finished:
                     GUILayout.Label("全試行が終了しました。最後のアンケートをお願いします。");
-                    GUILayout.Label($"データの保存先：\n{logger.OutputDirectory}");
-                    if (GUILayout.Button("次の被験者へ（Setup に戻る）", GUILayout.Height(32)))
+                    GUILayout.Label(IsTrialRun ? "記録はしていません。" : $"データの保存先：\n{logger.OutputDirectory}");
+                    if (GUILayout.Button(IsTrialRun ? "Setup に戻る" : "次の被験者へ（Setup に戻る）", GUILayout.Height(32)))
                     {
-                        CurrentState = State.Setup;
-                        ShowPreparingMessage();
+                        EndExperiment();
                     }
                     break;
             }
@@ -538,6 +592,21 @@ namespace DynamicHighlights
             }
             if (GUILayout.Button("実験を開始", GUILayout.Height(36))) BeginExperiment();
 
+            // 体験のみ：本番・k の比較・L の比較と同じ流れを、記録を残さずに行う
+            GUILayout.Space(12);
+            GUILayout.Label("体験のみ（流れは同じで、記録を一切残さない）：");
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("本番の流れ", GUILayout.Height(32))) BeginTrialRun();
+            foreach (CandidateEvaluationMode mode in new[] { candidateMode, rateLimitMode })
+            {
+                if (mode == null) continue;
+                if (!GUILayout.Button(mode == rateLimitMode ? "L の比較" : "k の比較", GUILayout.Height(32))) continue;
+                string reason = mode.NotReadyReason;
+                if (reason == "") BeginTrialRun(mode);
+                else _lastSavedMessage = reason;
+            }
+            GUILayout.EndHorizontal();
+
             // 追加モード（標準角速度の測定など）
             GUILayout.Space(12);
             GUILayout.Label("追加モード：");
@@ -549,7 +618,7 @@ namespace DynamicHighlights
                 if (GUILayout.Button(mode.ModeName + "モードを開始", GUILayout.Height(28)))
                 {
                     string reason = mode.NotReadyReason;
-                    if (reason == "") mode.Begin();
+                    if (reason == "") StartMode(mode, record: true);
                     else _lastSavedMessage = reason;
                 }
             }

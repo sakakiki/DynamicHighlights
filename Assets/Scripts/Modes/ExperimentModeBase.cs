@@ -54,6 +54,7 @@ namespace DynamicHighlights
         public virtual void End()
         {
             IsActive = false;
+            flow.logger.RecordingEnabled = true; // 体験だけで始めた場合も、次は記録する状態に戻す
             flow.headDisplay.Hide();
             flow.ResetScene();
             flow.ShowPreparingMessage();

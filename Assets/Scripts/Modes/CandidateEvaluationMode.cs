@@ -20,6 +20,7 @@
 //   ExperimentData/Candidate_評価者ID_日時.csv       … 1行 = 1まとまり（k の順番の記録。VR で採点しないときは score が空欄）
 //   ExperimentData/CandidateEval_…_frames.csv       … 各試行のフレームログ（本番と同じ形）
 //   集計と棒グラフは、メニュー「DynamicHighlights → 候補値評価を集計」で行います。
+//   Setup 画面の「体験のみ」から始めたときは、同じ流れで、どのファイルも作りません。
 //
 // 【他のファイルとの関係】
 //   RateLimitEvaluationMode（同じ流れで、k の代わりに s の変化の上限 L を比べる。このクラスを継承する）、
@@ -167,12 +168,16 @@ namespace DynamicHighlights
                 _sets.Add(new EvaluationSet { Item = item, Trials = trials });
             }
 
-            // ② 採点の CSV を新しく作る
-            Directory.CreateDirectory(flow.logger.OutputDirectory);
-            string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
-            ScoreFilePath = Path.Combine(flow.logger.OutputDirectory,
-                $"{ScoreFilePrefix}{SanitizeId(_evaluatorId)}_{timestamp}.csv");
-            File.WriteAllText(ScoreFilePath, ScoreHeader + "\n", new UTF8Encoding(true));
+            // ② 採点の CSV を新しく作る（体験だけのときは作らない）
+            ScoreFilePath = "";
+            if (flow.logger.RecordingEnabled)
+            {
+                Directory.CreateDirectory(flow.logger.OutputDirectory);
+                string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
+                ScoreFilePath = Path.Combine(flow.logger.OutputDirectory,
+                    $"{ScoreFilePrefix}{SanitizeId(_evaluatorId)}_{timestamp}.csv");
+                File.WriteAllText(ScoreFilePath, ScoreHeader + "\n", new UTF8Encoding(true));
+            }
 
             _setIndex = 0;
             _trialIndex = 0;
@@ -395,6 +400,7 @@ namespace DynamicHighlights
             string line = string.Join(",", SanitizeId(_evaluatorId), round, order, influence,
                 score?.ToString(CultureInfo.InvariantCulture) ?? "", _setStartedAt, Now(), _width.ToString()) +
                 ExtraColumns;
+            if (ScoreFilePath == "") return; // 体験だけ：記録しない
             File.AppendAllText(ScoreFilePath, line + "\n", new UTF8Encoding(false));
         }
 
@@ -471,7 +477,7 @@ namespace DynamicHighlights
                     GUILayout.Label($"　{DescribeCandidate(s.Influence)}：{s.Mean:F1} 点（{s.Count} 回）", small);
                 }
             }
-            GUILayout.Label($"保存先：{ScoreFilePath}", small);
+            GUILayout.Label(ScoreFilePath == "" ? "保存先：なし（体験のみ）" : $"保存先：{ScoreFilePath}", small);
         }
     }
 }

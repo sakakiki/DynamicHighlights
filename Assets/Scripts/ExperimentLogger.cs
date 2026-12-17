@@ -55,6 +55,12 @@ namespace DynamicHighlights
         /// <summary>最後に書き出したフレームログのファイルの場所（画面表示用）</summary>
         public string LastFramesFilePath { get; private set; } = "";
 
+        /// <summary>
+        /// 記録するかどうか。体験だけのモードでは false にします（ファイルもフォルダも一切作りません）。
+        /// 切り替えは ExperimentFlow が行い、Setup 画面に戻ると true に戻ります。
+        /// </summary>
+        public bool RecordingEnabled { get; set; } = true;
+
         // ファイルに文字を書き込むための道具
         private StreamWriter _frameWriter;
 
@@ -96,6 +102,11 @@ namespace DynamicHighlights
         public void BeginTrial(string participantId, PlannedTrial trial, string filePrefix = "")
         {
             EndFrameLog(); // 前のファイルが開いたままなら閉じる
+            if (!RecordingEnabled)
+            {
+                LastFramesFilePath = ""; // _frameWriter が無いので、LogFrame も何も書かない
+                return;
+            }
 
             _participantId = participantId;
             _influenceText = InfluenceText(trial);
@@ -197,6 +208,7 @@ namespace DynamicHighlights
         {
             string framesFileName = Path.GetFileName(LastFramesFilePath);
             EndFrameLog();
+            if (!RecordingEnabled) return; // 体験だけ：まとめファイルにも書かない
 
             Directory.CreateDirectory(OutputDirectory);
             string summaryPath = Path.Combine(OutputDirectory, $"{Sanitize(_participantId)}_summary.csv");
